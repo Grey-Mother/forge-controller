@@ -1,7 +1,7 @@
 export const Headers = {
-  X_LUDEO_REQUEST_ID: 'x-ludeo-request-id',
+  X_REQUEST_ID: 'x-request-id',
   IDEMPOTENCY_KEY: 'idempotency-key',
-  X_LUDEO_USER_ID: 'x-ludeo-user-id',
+  X_USER_ID: 'x-user-id',
   CONTENT_TYPE: 'Content-Type',
 };
 

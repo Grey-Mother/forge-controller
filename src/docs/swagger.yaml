@@ -27,7 +27,7 @@ components:
   parameters:
     RequestId:
       in: header
-      name: X-Ludeo-Request-Id
+      name: X-Request-Id
       required: true
       schema:
         type: string

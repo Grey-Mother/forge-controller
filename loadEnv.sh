@@ -64,10 +64,10 @@ get_app_url() {
     elif [ "$BRANCH_NAME" = "main" ] || [ "$BRANCH_NAME" = "master" ]; then
       APP_URL="http://$APP_NAME.staging-platform"
     else
-      # Branch deployments in staging. CI exports LUDEO_CI_APP_NAME with the real
+      # Branch deployments in staging. CI exports CI_APP_NAME with the real
       # k8s release name (branch slugified, truncated + hashed) - BRANCH_NAME as-is
       # is wrong for slashed/long branches. Unset under set -u = loud failure.
-      APP_URL="http://$LUDEO_CI_APP_NAME.staging-platform"
+      APP_URL="http://$CI_APP_NAME.staging-platform"
     fi
 
     echo "$APP_URL"
@@ -82,7 +82,7 @@ get_consumer_group_id() {
     if [ "$GITHUB_REF_TYPE" = "tag" ] || [ "$BRANCH_NAME" = "main" ] || [ "$BRANCH_NAME" = "master" ]; then
       BASE_GROUP_ID="$APP_NAME"
     else
-      BASE_GROUP_ID="$APP_NAME-$LUDEO_CI_BRANCH_SLUG"
+      BASE_GROUP_ID="$APP_NAME-$CI_BRANCH_SLUG"
     fi
     echo "$BASE_GROUP_ID"
   else

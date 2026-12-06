@@ -4,9 +4,9 @@
 
 # forge-controller
 
-The Ludeo Factory runner controller. It reads `station.requested` from Kafka, checks the ticket, the
+The Factory runner controller. It reads `station.requested` from Kafka, checks the ticket, the
 budget and the running worker Jobs, then creates a worker Job in Kubernetes. See the design doc
-"Ludeo Factory — Runner Controller" for the full flow.
+"Factory — Runner Controller" for the full flow.
 
 Built on [koa-backend-template](https://github.com/EdgeGamingGG/koa-backend-template): typed env via
 envalid, Pino logging, OpenAPI request validation, Prometheus metrics and graceful shutdown.
