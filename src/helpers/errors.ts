@@ -19,7 +19,7 @@ export class AppError extends Error {
   }
 }
 
-// ponytail: add 403/409/etc. when a real case appears.
+// ponytail: add 403/etc. when a real case appears.
 export class NotFoundError extends AppError {
   constructor(message: string, detail?: string) {
     super(HttpStatusCodes.NOT_FOUND, message, detail);
@@ -29,5 +29,11 @@ export class NotFoundError extends AppError {
 export class BadRequestError extends AppError {
   constructor(message: string, detail?: string) {
     super(HttpStatusCodes.BAD_REQUEST, message, detail);
+  }
+}
+
+export class ConflictError extends AppError {
+  constructor(message: string, detail?: string) {
+    super(HttpStatusCodes.CONFLICT, message, detail);
   }
 }

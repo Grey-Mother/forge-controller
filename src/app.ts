@@ -1,6 +1,8 @@
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
 import { koaPinoLogger } from './middlewares/koa-pino-logger';
 import { healthRouter } from './servers/health/health.routes';
+import { k8sRouter, K8sRouterDeps } from './servers/k8s/k8s.routes';
+import { K8sClient } from './integrations/k8s/k8s.client';
 import { errorHandler } from './middlewares/error-handler';
 import { contextMiddleware } from './middlewares/context';
 import { logger } from './helpers/logger';
@@ -32,7 +34,7 @@ import Koa from 'koa';
   });
 });
 
-async function createApplication(): Promise<Koa> {
+async function createApplication(k8s: K8sRouterDeps): Promise<Koa> {
   logger.info('Starting application...');
 
   const app = new Koa();
@@ -43,7 +45,12 @@ async function createApplication(): Promise<Koa> {
   app.use(bodyParser());
   app.use(contextMiddleware());
 
-  app.use(healthRouter());
+  app.use(healthRouter({ k8s: () => K8sClient.health() }));
+
+  if (env.ENABLE_DEBUG_ROUTES) {
+    logger.warn('Debug routes are enabled under /v1/k8s');
+    app.use(k8sRouter(k8s));
+  }
 
   return app;
 }

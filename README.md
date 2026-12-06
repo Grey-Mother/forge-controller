@@ -16,6 +16,30 @@ envalid, Pino logging, OpenAPI request validation, Prometheus metrics and gracef
 - `GET /health`: Simple health endpoint
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
+Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). They act on the
+`K8S_NAMESPACE` namespace directly and bypass the admission checks:
+
+- `GET /v1/k8s/jobs?labelSelector=` · `GET /v1/k8s/jobs/:name` · `GET /v1/k8s/jobs/:name/pods`
+- `GET /v1/k8s/jobs/running-count`: the capacity count (managed-by label, not Complete or Failed)
+- `POST /v1/k8s/jobs`: create a worker Job (`{ name, image, command?, args?, env?, labels? }`)
+- `DELETE /v1/k8s/jobs/:name`: delete a Job and its pods
+- `GET /v1/k8s/pods?labelSelector=` · `GET /v1/k8s/pods/:name`
+
+## Kubernetes
+
+The controller talks to the Kubernetes API through `src/integrations/k8s/`:
+
+- `k8s.client.ts`: loads the pod's service account in the cluster (`K8S_IN_CLUSTER=true`) or your
+  kubeconfig's current context locally.
+- `k8s.jobs.ts`: create, get, list, delete and count running worker Jobs, plus the worker Job builder
+  (`backoffLimit: 0`, `restartPolicy: Never`, no service-account token, TTL after finish).
+- `k8s.pods.ts`: get and list pods (read-only).
+
+Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
+
+Locally, `K8S_IN_CLUSTER=false` uses whatever context `kubectl` is on. Check it before calling the
+debug `POST`/`DELETE` routes.
+
 ## Environment variables
 
 Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
@@ -25,22 +49,27 @@ object is inferred directly from the validators, so there is no separate interfa
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
 
-| Variable                        | Type   | Local                    | Description                                                             |
-| ------------------------------- | ------ | ------------------------ | ----------------------------------------------------------------------- |
-| `CLUSTER`                       | string | `local`                  | Deployment environment. One of: `local`, `staging`, `production`.       |
-| `APP_NAME`                      | string | `forge-controller`       | Logical service name, used in logs/metrics.                             |
-| `LOG_LEVEL`                     | string | `debug`                  | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. |
-| `PORT`                          | int    | `4500`                   | HTTP server port (`3000` in staging/production).                        |
-| `HTTP_TIMEOUT`                  | number | `30000`                  | Default HTTP timeout for outbound requests (ms).                        |
-| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                  | Node server keep-alive timeout (ms).                                    |
-| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                      | Max time to wait for graceful shutdown (ms).                            |
-| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                      | Delay before starting graceful shutdown (ms).                           |
-| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                  | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.  |
-| `KAFKA_HOST`                    | string | `<host-ip>:9092`         | Kafka broker. Provided by ArgoCD outside local.                         |
-| `KAFKA_ACKS`                    | number | `1`                      | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.    |
-| `KAFKA_BASE_GROUP_ID`           | string | `forge-controller-local` | Consumer group prefix; CI appends the branch slug.                      |
-| `KAFKA_SESSION_TIMEOUT`         | number | `9000`                   | Kafka consumer session timeout (ms).                                    |
-| `KAFKA_IDLE_HEARTBEAT_INTERVAL` | number | `3000`                   | Kafka consumer heartbeat interval (ms).                                 |
+| Variable                             | Type   | Local                    | Description                                                             |
+| ------------------------------------ | ------ | ------------------------ | ----------------------------------------------------------------------- |
+| `CLUSTER`                            | string | `local`                  | Deployment environment. One of: `local`, `staging`, `production`.       |
+| `APP_NAME`                           | string | `forge-controller`       | Logical service name, used in logs/metrics.                             |
+| `LOG_LEVEL`                          | string | `debug`                  | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. |
+| `PORT`                               | int    | `4500`                   | HTTP server port (`3000` in staging/production).                        |
+| `HTTP_TIMEOUT`                       | number | `30000`                  | Default HTTP timeout for outbound requests (ms).                        |
+| `SERVER_KEEP_ALIVE_TIMEOUT`          | int    | `60000`                  | Node server keep-alive timeout (ms).                                    |
+| `SERVER_SHUTDOWN_TIMEOUT`            | int    | `1`                      | Max time to wait for graceful shutdown (ms).                            |
+| `SERVER_SHUTDOWN_DELAY`              | int    | `1`                      | Delay before starting graceful shutdown (ms).                           |
+| `EXIT_ON_PROCESS_ERROR`              | bool   | `false`                  | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.  |
+| `KAFKA_HOST`                         | string | `<host-ip>:9092`         | Kafka broker. Provided by ArgoCD outside local.                         |
+| `KAFKA_ACKS`                         | number | `1`                      | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.    |
+| `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local` | Consumer group prefix; CI appends the branch slug.                      |
+| `KAFKA_SESSION_TIMEOUT`              | number | `9000`                   | Kafka consumer session timeout (ms).                                    |
+| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `3000`                   | Kafka consumer heartbeat interval (ms).                                 |
+| `K8S_NAMESPACE`                      | string | `forge`                  | Namespace the worker Jobs run in.                                       |
+| `K8S_IN_CLUSTER`                     | bool   | `false`                  | `true` uses the pod's service account, `false` the local kubeconfig.    |
+| `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`      | Value of the `forge.ludeo.com/managed-by` label on worker Jobs.         |
+| `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                   | `ttlSecondsAfterFinished` on worker Jobs.                               |
+| `ENABLE_DEBUG_ROUTES`                | bool   | `true`                   | Mount `/v1/k8s/*`. `false` in production.                               |
 
 Notes:
 
@@ -203,9 +232,12 @@ src/
     logger.ts            # Pino logger
     graceful-shutdown.ts # Graceful shutdown handler
   integrations/kafka/    # Generic Kafka consumer (station.requested, not wired yet)
+  integrations/k8s/      # Kubernetes client, Jobs and Pods repositories
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator
   servers/
     health/              # /health
+    k8s/                 # /v1/k8s debug routes
   docs/swagger.yaml      # OpenAPI spec
+deploy/rbac.yaml         # Namespaced RBAC for the controller
 loadEnv.sh               # .env generator (with setv)
 ```

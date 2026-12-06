@@ -29,6 +29,11 @@ const env = cleanEnv(process.env, {
   KAFKA_BASE_GROUP_ID: str(),
   KAFKA_SESSION_TIMEOUT: num(),
   KAFKA_IDLE_HEARTBEAT_INTERVAL: num(),
+  K8S_NAMESPACE: str(),
+  K8S_IN_CLUSTER: bool(),
+  K8S_MANAGED_BY_LABEL: str(),
+  K8S_JOB_TTL_AFTER_FINISHED_SECONDS: int(),
+  ENABLE_DEBUG_ROUTES: bool(),
 });
 
 export { env };

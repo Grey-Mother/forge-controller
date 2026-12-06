@@ -1,12 +1,29 @@
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
 import { createApplication } from './app';
+import { K8sClient } from './integrations/k8s/k8s.client';
+import { JobsRepository } from './integrations/k8s/k8s.jobs';
+import { PodsRepository } from './integrations/k8s/k8s.pods';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
 
 async function startServer(clients: Client[]): Promise<void> {
-  const app = await createApplication();
+  K8sClient.init();
+  clients.push(K8sClient);
+
+  const jobs: JobsRepository = new JobsRepository(
+    K8sClient.getBatchApi(),
+    env.K8S_NAMESPACE,
+    env.K8S_MANAGED_BY_LABEL,
+  );
+  const pods: PodsRepository = new PodsRepository(K8sClient.getCoreApi(), env.K8S_NAMESPACE);
+
+  const app = await createApplication({
+    jobs,
+    pods,
+    jobTtlSeconds: env.K8S_JOB_TTL_AFTER_FINISHED_SECONDS,
+  });
   const server: Server = http.createServer();
   const callback = app.callback();
 
