@@ -1,0 +1,11 @@
+{
+  "extends": "@tsconfig/node24/tsconfig.json",
+  "compilerOptions": {
+    "isolatedModules": true, // Ensure that each file can be safely transpiled without relying on other imports,
+    "sourceMap": true, // Create source map files for emitted JavaScript files - Allows correct stacktrace to our .ts files,
+    "outDir": "./dist", // Specify an output folder for all emitted files
+    "rootDir": "./src", // Root of input files so emitted output stays flat under dist/ (no src/ nesting)
+    "types": ["node", "vitest/globals"] // Specify type package names to be included without being referenced in a source file (e.g. path instead of node:path)
+  },
+  "include": ["src"]
+}

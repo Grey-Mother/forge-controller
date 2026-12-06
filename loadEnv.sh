@@ -1,0 +1,261 @@
+#!/bin/bash
+
+set -eEuo pipefail
+trap 'echo "❌ Error on line $LINENO: command exited with status $?" >&2' ERR
+
+setv() {
+  local key
+  local value
+  local kv
+
+  if [ $# -ne 1 ]; then
+    echo "setv requires exactly one argument: KEY=VALUE" >&2
+    return 1
+  fi
+
+  kv="$1"
+  if ! printf '%s' "$kv" | grep -q '='; then
+    echo "setv requires KEY=VALUE" >&2
+    return 1
+  fi
+  key="${kv%%=*}"
+  value="${kv#*=}"
+
+  export "$kv"
+  echo "$kv"
+
+  if [ -f "$FILE" ] && grep -qE "^${key}=" "$FILE"; then
+    # Escape sed-sensitive chars in value (BSD sed compatible)
+    local escaped
+    escaped=$(printf '%s' "$value" | sed -e 's/[&/]/\\&/g')
+    sed -i '' -e "s|^${key}=.*$|${key}=${escaped}|g" "$FILE"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$FILE"
+  fi
+
+  # Mirror to YAML file as KEY: "VALUE" - Used by the push pipeline to override env variables
+  if [ -n "${YAML_FILE:-}" ]; then
+    # Escape for YAML (backslashes, then double quotes), then quote
+    local yaml_value line sed_line
+    yaml_value=${value//\\/\\\\}
+    yaml_value=${yaml_value//\"/\\\"}
+    line="${key}: \"${yaml_value}\""
+
+    if [ -f "$YAML_FILE" ] && grep -q "^${key}:" "$YAML_FILE"; then
+      # Escape for sed replacement (& and /)
+      sed_line=${line//\//\\/}
+      sed_line=${sed_line//&/\\&}
+      sed -i '' -e "s|^${key}:.*$|${sed_line}|g" "$YAML_FILE"
+    else
+      printf '%s\n' "$line" >> "$YAML_FILE"
+    fi
+  fi
+}
+
+get_app_url() {
+  # if CI is true, we are in a CI/CD pipeline -We need to use the branch name to get the app url.
+  if [ "${CI:-}" = "true" ]; then
+    # BRANCH_NAME already exists as part of the reusable flow environment
+    # The type of ref that triggered the workflow run
+    if [ "$ENV" = "local" ]; then
+      APP_URL="http://$HOST_IP:$PORT"
+    elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+      APP_URL="http://$APP_NAME.production-platform"
+    elif [ "$BRANCH_NAME" = "main" ] || [ "$BRANCH_NAME" = "master" ]; then
+      APP_URL="http://$APP_NAME.staging-platform"
+    else
+      # Branch deployments in staging. CI exports LUDEO_CI_APP_NAME with the real
+      # k8s release name (branch slugified, truncated + hashed) - BRANCH_NAME as-is
+      # is wrong for slashed/long branches. Unset under set -u = loud failure.
+      APP_URL="http://$LUDEO_CI_APP_NAME.staging-platform"
+    fi
+
+    echo "$APP_URL"
+  else
+    # Non-CI environments default to localhost URL
+    echo "http://$HOST_IP:$PORT"
+  fi
+}
+
+get_consumer_group_id() {
+  if [ "${CI:-}" = "true" ]; then
+    if [ "$GITHUB_REF_TYPE" = "tag" ] || [ "$BRANCH_NAME" = "main" ] || [ "$BRANCH_NAME" = "master" ]; then
+      BASE_GROUP_ID="$APP_NAME"
+    else
+      BASE_GROUP_ID="$APP_NAME-$LUDEO_CI_BRANCH_SLUG"
+    fi
+    echo "$BASE_GROUP_ID"
+  else
+    echo "$APP_NAME-local"
+  fi
+}
+
+create_dotenv() {
+  # Backup and DELETE existing .env
+  if [ -f "$FILE" ]; then
+    rm -f "$FILE"
+    echo "🗑  Deleted old .env"
+  fi
+
+  # DELETE existing .env.yaml
+  if [ -f "$YAML_FILE" ]; then
+    rm -f "$YAML_FILE"
+    echo "🗑  Deleted old .env.yaml"
+  fi
+
+  echo "🚀  Generating $FILE for environment: $ENV"
+  echo
+
+  # Helpful header (first write creates the file)
+  {
+    echo "# Auto-generated on $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+    echo "# Environment:  $ENV"
+    echo
+    echo "# ===== Common Settings (shared across environments) ====="
+  } > "$FILE"
+
+  # Initialize YAML file as empty
+  : > "$YAML_FILE"
+}
+
+get_ip_with_ifconfig() {
+  local machine_ip
+
+  # Try extracting the IP from WiFi (en0 on macOS)
+  machine_ip="$(
+    (ifconfig en0 2>/dev/null || true) \
+      | grep 'inet ' \
+      | cut -d' ' -f2
+  )"
+
+  if [ -z "$machine_ip" ]; then
+    # Handle if working on LAN / other interfaces
+    machine_ip="$(
+      ifconfig 2>/dev/null \
+        | grep -Eo 'inet (addr:)?([0-9]+\.){3}[0-9]+' \
+        | grep -Eo '([0-9]+\.){3}[0-9]+' \
+        | grep -v '^127\.0\.0\.1$' \
+        | head -n 1
+    )"
+  fi
+
+  echo "$machine_ip"
+}
+
+get_ip_with_iproute() {
+  local machine_ip=""
+
+  # Try specific interface first (replace w/ your Wi-Fi interface if needed)
+  if ip addr show wlp2s0 >/dev/null 2>&1; then
+    machine_ip="$(
+      ip -4 addr show wlp2s0 \
+        | grep -oP '(?<=inet\s)\d+(\.\d+){3}'
+    )"
+  fi
+
+  # Fallback: find the first non-loopback IPv4 on any interface
+  if [ -z "$machine_ip" ]; then
+    machine_ip="$(
+      ip -4 addr show \
+        | grep -oP '(?<=inet\s)\d+(\.\d+){3}' \
+        | grep -v '^127\.' \
+        | head -n 1
+    )"
+  fi
+
+  echo "$machine_ip"
+}
+
+get_ip() {
+  if command -v ip >/dev/null 2>&1; then
+    get_ip_with_iproute
+  else
+    get_ip_with_ifconfig
+  fi
+}
+
+get_env() {
+  # Capture arg with a default to avoid unbound-variable under `set -u`
+  arg=${1-}
+
+  if [ -z "$arg" ]; then
+    printf "⚠️  No environment provided; defaulting to 'local'\n" >&2
+    printf "%s" "local"
+  else
+    # Normalize arg (strip CR, lowercase)
+    printf "%s" "$arg" | tr -d '\r' | tr '[:upper:]' '[:lower:]'
+  fi
+}
+
+ENV="$(get_env "${1-}")"
+FILE=".env"
+YAML_FILE=".env.yaml"
+
+create_dotenv
+
+# Common block (edit once, shared by all envs)
+setv APP_NAME=forge-controller
+setv HTTP_TIMEOUT=30000
+setv SERVER_KEEP_ALIVE_TIMEOUT=60000
+setv HOST_IP="$(get_ip)"
+setv KAFKAJS_NO_PARTITIONER_WARNING=1
+setv KAFKA_BASE_GROUP_ID="$(get_consumer_group_id)"
+setv EXIT_ON_PROCESS_ERROR=false # true exits on an unhandledRejection or uncaughtException; see src/app.ts
+setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
+
+# Env-specific blocks (only what differs)
+case "$ENV" in
+  local)
+    {
+      echo
+      echo "# ===== Local Overrides ====="
+    } >> "$FILE"
+    setv CLUSTER=local
+    setv PORT=4500
+    setv KAFKA_HOST="$HOST_IP:9092" # Used only for local runs, since KAFKA_HOST is provided at ArgoCD level
+    setv KAFKA_SESSION_TIMEOUT=9000
+    setv KAFKA_IDLE_HEARTBEAT_INTERVAL=3000
+    setv SERVER_SHUTDOWN_TIMEOUT=1
+    setv SERVER_SHUTDOWN_DELAY=1
+    setv LOG_LEVEL=debug
+    ;;
+
+  staging)
+    {
+      echo
+      echo "# ===== Staging Overrides ====="
+    } >> "$FILE"
+    setv CLUSTER=staging
+    setv PORT=3000
+    setv KAFKA_SESSION_TIMEOUT=30000
+    setv KAFKA_IDLE_HEARTBEAT_INTERVAL=10000
+    setv SERVER_SHUTDOWN_TIMEOUT=30000
+    setv SERVER_SHUTDOWN_DELAY=5000
+    setv LOG_LEVEL=info
+    ;;
+
+  production)
+    {
+      echo
+      echo "# ===== Production Overrides ====="
+    } >> "$FILE"
+    setv CLUSTER=production
+    setv PORT=3000
+    setv KAFKA_SESSION_TIMEOUT=30000
+    setv KAFKA_IDLE_HEARTBEAT_INTERVAL=10000
+    setv SERVER_SHUTDOWN_TIMEOUT=30000
+    setv SERVER_SHUTDOWN_DELAY=5000
+    setv LOG_LEVEL=info
+    ;;
+
+  *)
+    echo "Unknown environment: $ENV"
+    echo "Valid options: local, staging, production"
+    exit 1
+    ;;
+esac
+
+setv APP_URL="$(get_app_url)"
+
+echo
+echo "🎉  .env file created successfully for $ENV environment!"

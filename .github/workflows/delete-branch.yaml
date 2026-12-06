@@ -1,0 +1,15 @@
+name: 🗑️ delete:branch
+run-name: Post-deletion resource cleanup for branch '${{ github.event.repository.name }}:${{ github.event.ref }}'
+
+on: [delete]
+
+jobs:
+  delete-branch:
+    if: ${{ github.event.ref_type == 'branch' }}
+    uses: EdgeGamingGG/ReusableWorkflows/.github/workflows/ludeo-backend-cleanup.yaml@main
+    with:
+      APP_NAME: ${{ github.event.repository.name }}
+      BRANCH_NAME: ${{ github.event.ref }}
+      # ENVIRONMENT_PATH defaults to ludeo-platform/staging/us-east-1/values;
+      # the workflow appends the capped app name (argo_app_name).
+    secrets: inherit

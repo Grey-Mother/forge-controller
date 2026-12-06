@@ -1,0 +1,12 @@
+# Approve native/build scripts only for the deps that genuinely need them; everything
+# else is blocked by default (pnpm's build-script gate) so a malicious transitive
+# postinstall can't run. Add an entry here (with a reason) when pnpm reports a blocked
+# build you actually need.
+allowBuilds:
+  lefthook: true # postinstall runs `lefthook install` to write the git hooks; skipped when CI=true
+  esbuild: false # transitive via tsx/ts-jest; binary comes from its @esbuild/* platform package, so its postinstall download is not needed
+
+# GHSA-2v37-7h3g-55p8: nanoid <3.3.18 loops forever on size 0. Reaches us only
+# transitively via vitest > vite > postcss; drop this once postcss ships a fixed range.
+overrides:
+  nanoid: '^3.3.18'

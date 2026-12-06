@@ -1,0 +1,11 @@
+name: 📦 release:tag
+run-name: Releasing a new tag for '${{ github.event.repository.name }}:${{ github.ref_name }}'
+
+on: [workflow_dispatch]
+
+jobs:
+  release-tag:
+    uses: EdgeGamingGG/ReusableWorkflows/.github/workflows/ludeo-backend-release.yaml@main
+    with:
+      APP_NAME: ${{ github.event.repository.name }}
+    secrets: inherit

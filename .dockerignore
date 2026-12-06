@@ -1,0 +1,16 @@
+node_modules
+npm-debug.log*
+.git
+.gitignore
+.DS_Store
+coverage
+.env
+.env.*
+README.md
+**/*.md
+.tests
+tests
+.dist
+# Keep tsconfig/jest config (needed at build time)
+dist
+
