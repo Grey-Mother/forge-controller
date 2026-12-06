@@ -181,13 +181,13 @@ what happens next.
 
 Either way, alert on the `fatal` log line.
 
-## Dashboard
+## CI/CD
 
-Every deploy updates a Grafana dashboard in the `apps` folder, named after the repository and built
-from grafana-tool's shared widgets (`GRAFANA_TOOL_WIDGETS` in `.github/workflows/deploy-branch.yaml`).
-Drop `kafka` from that list if the service has no Kafka consumers. Fixes to the shared widgets reach
-every service on its next deploy, so improve them in grafana-tool rather than copying a dashboard into
-the repo.
+There is no CI yet. The template's GitHub workflows call `EdgeGamingGG/ReusableWorkflows`, which this
+org cannot reach, so they were removed. Until CI is set up here, run `pnpm type-check`, `pnpm lint` and
+`pnpm test` locally (lefthook runs the type-check on pre-push).
+
+## Metrics
 
 The latency panels can't read above the largest histogram bucket, which is 0.5s by default. If routes
 regularly take longer, pass `durationBuckets` to the metrics middleware in `src/app.ts`.
