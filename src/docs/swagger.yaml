@@ -193,7 +193,7 @@ components:
       required: false
       schema:
         type: string
-      description: Kubernetes label selector, e.g. forge.ludeo.com/station=build
+      description: Kubernetes label selector, e.g. forge/station=build
 
     ResourceName:
       in: path

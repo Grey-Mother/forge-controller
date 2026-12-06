@@ -1,5 +1,5 @@
 import { BatchV1Api, V1Job } from '@kubernetes/client-node';
-import { isJobRunning, Labels, selectorFor } from './k8s.labels';
+import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
 import { ConflictError } from '../../helpers/errors';
 import { hasStatus } from './k8s.errors';
 import HttpStatusCodes from 'http-status-codes';
@@ -16,18 +16,26 @@ export interface WorkerJobSpec {
 }
 
 export class JobsRepository {
+  readonly labels: LabelKeys;
+
   constructor(
     private readonly batchApi: BatchV1Api,
     private readonly namespace: string,
     private readonly managedBy: string,
-  ) {}
+    labelPrefix: string,
+  ) {
+    this.labels = labelKeys(labelPrefix);
+  }
 
   /**
    * Builds a worker Job: one pod, never retried by Kubernetes (retries belong to the orchestrator),
    * no Kubernetes access from inside the pod, and removed by Kubernetes after its TTL.
    */
   buildWorkerJob(spec: WorkerJobSpec): V1Job {
-    const labels: Record<string, string> = { ...spec.labels, [Labels.MANAGED_BY]: this.managedBy };
+    const labels: Record<string, string> = {
+      ...spec.labels,
+      [this.labels.MANAGED_BY]: this.managedBy,
+    };
 
     return {
       apiVersion: 'batch/v1',
@@ -110,7 +118,7 @@ export class JobsRepository {
   }
 
   async listManaged(): Promise<V1Job[]> {
-    return this.list(selectorFor({ [Labels.MANAGED_BY]: this.managedBy }));
+    return this.list(selectorFor({ [this.labels.MANAGED_BY]: this.managedBy }));
   }
 
   // The capacity check: running worker Jobs, compared against max_workers by the caller.

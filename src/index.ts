@@ -16,6 +16,7 @@ async function startServer(clients: Client[]): Promise<void> {
     K8sClient.getBatchApi(),
     env.K8S_NAMESPACE,
     env.K8S_MANAGED_BY_LABEL,
+    env.K8S_LABEL_PREFIX,
   );
   const pods: PodsRepository = new PodsRepository(K8sClient.getCoreApi(), env.K8S_NAMESPACE);
 

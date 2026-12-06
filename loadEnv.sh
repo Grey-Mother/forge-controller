@@ -202,7 +202,8 @@ setv KAFKAJS_NO_PARTITIONER_WARNING=1
 setv KAFKA_BASE_GROUP_ID="$(get_consumer_group_id)"
 setv EXIT_ON_PROCESS_ERROR=false # true exits on an unhandledRejection or uncaughtException; see src/app.ts
 setv K8S_NAMESPACE=forge # Namespace the worker Jobs run in; the controller's Role is scoped to it
-setv K8S_MANAGED_BY_LABEL=runner-controller # Value of the forge.ludeo.com/managed-by label on worker Jobs
+setv K8S_LABEL_PREFIX=forge # Prefix of the worker Job label keys (<prefix>/managed-by, <prefix>/run-id, ...)
+setv K8S_MANAGED_BY_LABEL=runner-controller # Value of the <prefix>/managed-by label on worker Jobs
 setv K8S_JOB_TTL_AFTER_FINISHED_SECONDS=3600 # Kubernetes deletes a finished Job (and its pod) after this
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
 

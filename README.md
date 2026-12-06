@@ -49,27 +49,28 @@ object is inferred directly from the validators, so there is no separate interfa
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
 
-| Variable                             | Type   | Local                    | Description                                                             |
-| ------------------------------------ | ------ | ------------------------ | ----------------------------------------------------------------------- |
-| `CLUSTER`                            | string | `local`                  | Deployment environment. One of: `local`, `staging`, `production`.       |
-| `APP_NAME`                           | string | `forge-controller`       | Logical service name, used in logs/metrics.                             |
-| `LOG_LEVEL`                          | string | `debug`                  | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. |
-| `PORT`                               | int    | `4500`                   | HTTP server port (`3000` in staging/production).                        |
-| `HTTP_TIMEOUT`                       | number | `30000`                  | Default HTTP timeout for outbound requests (ms).                        |
-| `SERVER_KEEP_ALIVE_TIMEOUT`          | int    | `60000`                  | Node server keep-alive timeout (ms).                                    |
-| `SERVER_SHUTDOWN_TIMEOUT`            | int    | `1`                      | Max time to wait for graceful shutdown (ms).                            |
-| `SERVER_SHUTDOWN_DELAY`              | int    | `1`                      | Delay before starting graceful shutdown (ms).                           |
-| `EXIT_ON_PROCESS_ERROR`              | bool   | `false`                  | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.  |
-| `KAFKA_HOST`                         | string | `<host-ip>:9092`         | Kafka broker. Provided by ArgoCD outside local.                         |
-| `KAFKA_ACKS`                         | number | `1`                      | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.    |
-| `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local` | Consumer group prefix; CI appends the branch slug.                      |
-| `KAFKA_SESSION_TIMEOUT`              | number | `9000`                   | Kafka consumer session timeout (ms).                                    |
-| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `3000`                   | Kafka consumer heartbeat interval (ms).                                 |
-| `K8S_NAMESPACE`                      | string | `forge`                  | Namespace the worker Jobs run in.                                       |
-| `K8S_IN_CLUSTER`                     | bool   | `false`                  | `true` uses the pod's service account, `false` the local kubeconfig.    |
-| `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`      | Value of the `forge.ludeo.com/managed-by` label on worker Jobs.         |
-| `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                   | `ttlSecondsAfterFinished` on worker Jobs.                               |
-| `ENABLE_DEBUG_ROUTES`                | bool   | `true`                   | Mount `/v1/k8s/*`. `false` in production.                               |
+| Variable                             | Type   | Local                    | Description                                                                          |
+| ------------------------------------ | ------ | ------------------------ | ------------------------------------------------------------------------------------ |
+| `CLUSTER`                            | string | `local`                  | Deployment environment. One of: `local`, `staging`, `production`.                    |
+| `APP_NAME`                           | string | `forge-controller`       | Logical service name, used in logs/metrics.                                          |
+| `LOG_LEVEL`                          | string | `debug`                  | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.              |
+| `PORT`                               | int    | `4500`                   | HTTP server port (`3000` in staging/production).                                     |
+| `HTTP_TIMEOUT`                       | number | `30000`                  | Default HTTP timeout for outbound requests (ms).                                     |
+| `SERVER_KEEP_ALIVE_TIMEOUT`          | int    | `60000`                  | Node server keep-alive timeout (ms).                                                 |
+| `SERVER_SHUTDOWN_TIMEOUT`            | int    | `1`                      | Max time to wait for graceful shutdown (ms).                                         |
+| `SERVER_SHUTDOWN_DELAY`              | int    | `1`                      | Delay before starting graceful shutdown (ms).                                        |
+| `EXIT_ON_PROCESS_ERROR`              | bool   | `false`                  | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.               |
+| `KAFKA_HOST`                         | string | `<host-ip>:9092`         | Kafka broker. Provided by ArgoCD outside local.                                      |
+| `KAFKA_ACKS`                         | number | `1`                      | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.                 |
+| `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local` | Consumer group prefix; CI appends the branch slug.                                   |
+| `KAFKA_SESSION_TIMEOUT`              | number | `9000`                   | Kafka consumer session timeout (ms).                                                 |
+| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `3000`                   | Kafka consumer heartbeat interval (ms).                                              |
+| `K8S_NAMESPACE`                      | string | `forge`                  | Namespace the worker Jobs run in.                                                    |
+| `K8S_IN_CLUSTER`                     | bool   | `false`                  | `true` uses the pod's service account, `false` the local kubeconfig.                 |
+| `K8S_LABEL_PREFIX`                   | string | `forge`                  | Prefix of the worker Job label keys (`<prefix>/managed-by`, `<prefix>/run-id`, ...). |
+| `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`      | Value of the `<prefix>/managed-by` label on worker Jobs.                             |
+| `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                   | `ttlSecondsAfterFinished` on worker Jobs.                                            |
+| `ENABLE_DEBUG_ROUTES`                | bool   | `true`                   | Mount `/v1/k8s/*`. `false` in production.                                            |
 
 Notes:
 

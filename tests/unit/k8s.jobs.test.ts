@@ -1,11 +1,13 @@
 import { ApiException, BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
-import { isJobRunning, Labels } from '../../src/integrations/k8s/k8s.labels';
+import { isJobRunning, labelKeys } from '../../src/integrations/k8s/k8s.labels';
 import { ConflictError } from '../../src/helpers/errors';
 import { vi } from 'vitest';
 
 const NAMESPACE = 'forge';
 const MANAGED_BY = 'runner-controller';
+const PREFIX = 'forge.example.com';
+const Labels = labelKeys(PREFIX);
 
 function apiError(code: number): ApiException<string> {
   return new ApiException(code, `HTTP ${code}`, '', {});
@@ -30,7 +32,7 @@ describe('JobsRepository', function () {
 
   beforeEach(function () {
     api = mockBatchApi();
-    jobs = new JobsRepository(api as unknown as BatchV1Api, NAMESPACE, MANAGED_BY);
+    jobs = new JobsRepository(api as unknown as BatchV1Api, NAMESPACE, MANAGED_BY, PREFIX);
   });
 
   describe('buildWorkerJob', function () {
@@ -122,7 +124,7 @@ describe('JobsRepository', function () {
       await expect(jobs.countRunning()).resolves.toBe(3);
       expect(api.listNamespacedJob).toHaveBeenCalledWith({
         namespace: NAMESPACE,
-        labelSelector: `${Labels.MANAGED_BY}=${MANAGED_BY}`,
+        labelSelector: `forge.example.com/managed-by=${MANAGED_BY}`,
       });
     });
   });

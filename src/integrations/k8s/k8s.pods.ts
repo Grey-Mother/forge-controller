@@ -1,5 +1,5 @@
 import { CoreV1Api, V1Pod } from '@kubernetes/client-node';
-import { Labels, selectorFor } from './k8s.labels';
+import { JOB_NAME_LABEL, selectorFor } from './k8s.labels';
 import { hasStatus } from './k8s.errors';
 import HttpStatusCodes from 'http-status-codes';
 
@@ -30,6 +30,6 @@ export class PodsRepository {
   }
 
   async listForJob(jobName: string): Promise<V1Pod[]> {
-    return this.list(selectorFor({ [Labels.JOB_NAME]: jobName }));
+    return this.list(selectorFor({ [JOB_NAME_LABEL]: jobName }));
   }
 }

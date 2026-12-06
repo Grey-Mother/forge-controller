@@ -1,19 +1,25 @@
 import { V1Job } from '@kubernetes/client-node';
 
-const PREFIX: string = 'forge.ludeo.com';
+// Set by Kubernetes on every pod a Job creates.
+export const JOB_NAME_LABEL: string = 'batch.kubernetes.io/job-name';
 
-// Labels every worker Job carries. The running-Job count and the dashboards read these.
-export const Labels = {
-  MANAGED_BY: `${PREFIX}/managed-by`,
-  RUN_ID: `${PREFIX}/run-id`,
-  TICKET: `${PREFIX}/ticket`,
-  STATION: `${PREFIX}/station`,
-  REPO: `${PREFIX}/repo`,
-  TIER: `${PREFIX}/tier`,
-  SEAT: `${PREFIX}/seat`,
-  // Set by Kubernetes on every pod a Job creates.
-  JOB_NAME: 'batch.kubernetes.io/job-name',
-} as const;
+/**
+ * Label keys every worker Job carries, under a configurable prefix (K8S_LABEL_PREFIX).
+ * The running-Job count and the dashboards read these.
+ */
+export function labelKeys(prefix: string) {
+  return {
+    MANAGED_BY: `${prefix}/managed-by`,
+    RUN_ID: `${prefix}/run-id`,
+    TICKET: `${prefix}/ticket`,
+    STATION: `${prefix}/station`,
+    REPO: `${prefix}/repo`,
+    TIER: `${prefix}/tier`,
+    SEAT: `${prefix}/seat`,
+  } as const;
+}
+
+export type LabelKeys = ReturnType<typeof labelKeys>;
 
 const FINISHED_CONDITIONS: ReadonlySet<string> = new Set(['Complete', 'Failed']);
 

@@ -10,6 +10,16 @@ const int = makeValidator<number>((input: string): number => {
   return coerced;
 });
 
+// A label-key prefix must be a lower-case DNS subdomain (e.g. forge or forge.example.com).
+const labelPrefix = makeValidator<string>((input: string): string => {
+  if (
+    input.length > 253 ||
+    !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/.test(input)
+  )
+    throw new Error(`Expected a lower-case DNS subdomain, got "${input}"`);
+  return input;
+});
+
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
 // import (envalid prints a report + exits), preserving the original fail-fast contract. All values
@@ -32,6 +42,7 @@ const env = cleanEnv(process.env, {
   K8S_NAMESPACE: str(),
   K8S_IN_CLUSTER: bool(),
   K8S_MANAGED_BY_LABEL: str(),
+  K8S_LABEL_PREFIX: labelPrefix(),
   K8S_JOB_TTL_AFTER_FINISHED_SECONDS: int(),
   ENABLE_DEBUG_ROUTES: bool(),
 });
