@@ -1,0 +1,11 @@
+// Type-check project for tests, used by the IDE, `pnpm type-check` and the ESLint parser.
+// tsconfig.json is build-scoped to src/, so without this tests/ is type-checked with no `types`
+// and every vitest global reads as undefined.
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".."
+  },
+  "include": ["."]
+}
