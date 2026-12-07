@@ -1,8 +1,10 @@
-import { BatchV1Api, V1Job } from '@kubernetes/client-node';
+import { BatchV1Api, V1Container, V1EnvVar, V1Job, V1PodSpec } from '@kubernetes/client-node';
 import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
 import { ConflictError } from '../../helpers/errors';
 import { hasStatus } from './k8s.errors';
 import HttpStatusCodes from 'http-status-codes';
+
+const WORKER_CONTAINER: string = 'worker';
 
 export interface WorkerJobSpec {
   name: string;
@@ -23,16 +25,32 @@ export class JobsRepository {
     private readonly namespace: string,
     private readonly managedBy: string,
     labelPrefix: string,
+    // Called for every Job, so a ConfigMap edit applies to the next run. Must return a batch/v1
+    // Job with spec.template.spec (loadJobTemplate checks it) and throw when it cannot.
+    private readonly readTemplate: () => V1Job,
   ) {
     this.labels = labelKeys(labelPrefix);
   }
 
   /**
-   * Builds a worker Job: one pod, never retried by Kubernetes (retries belong to the orchestrator),
-   * no Kubernetes access from inside the pod, and removed by Kubernetes after its TTL.
+   * Builds a worker Job on top of the template (resources, scheduling, volumes, sidecars...).
+   * The run sets the name, labels and the 'worker' container's image/command/args/env; the code
+   * always enforces one pod, never retried by Kubernetes (retries belong to the orchestrator), no
+   * Kubernetes access from inside the pod, and removal by Kubernetes after its TTL.
+   * The template is read fresh each time; if it cannot be read the build throws and no Job is made.
    */
   buildWorkerJob(spec: WorkerJobSpec): V1Job {
-    const labels: Record<string, string> = {
+    // Fresh per call; nothing below mutates it, every level is copied.
+    const base: V1Job = this.readTemplate();
+    const podTemplate = base.spec!.template;
+    const podSpec: V1PodSpec = podTemplate.spec!;
+    const jobLabels: Record<string, string> = {
+      ...base.metadata?.labels,
+      ...spec.labels,
+      [this.labels.MANAGED_BY]: this.managedBy,
+    };
+    const podLabels: Record<string, string> = {
+      ...podTemplate.metadata?.labels,
       ...spec.labels,
       [this.labels.MANAGED_BY]: this.managedBy,
     };
@@ -40,33 +58,56 @@ export class JobsRepository {
     return {
       apiVersion: 'batch/v1',
       kind: 'Job',
-      metadata: { name: spec.name, namespace: this.namespace, labels },
+      metadata: {
+        ...(base.metadata?.annotations && { annotations: base.metadata.annotations }),
+        name: spec.name,
+        namespace: this.namespace,
+        labels: jobLabels,
+      },
       spec: {
+        ...base.spec,
         backoffLimit: 0,
         ttlSecondsAfterFinished: spec.ttlSecondsAfterFinished,
         ...(spec.activeDeadlineSeconds !== undefined && {
           activeDeadlineSeconds: spec.activeDeadlineSeconds,
         }),
         template: {
-          metadata: { labels },
+          metadata: { ...podTemplate.metadata, labels: podLabels },
           spec: {
+            ...podSpec,
             restartPolicy: 'Never',
             automountServiceAccountToken: false,
-            containers: [
-              {
-                name: 'worker',
-                image: spec.image,
-                ...(spec.command && { command: spec.command }),
-                ...(spec.args && { args: spec.args }),
-                ...(spec.env && {
-                  env: Object.entries(spec.env).map(([name, value]) => ({ name, value })),
-                }),
-              },
-            ],
+            containers: this.withWorker(podSpec.containers ?? [], spec),
           },
         },
       },
     };
+  }
+
+  // Fills the template's 'worker' container (or adds one); other containers are kept as they are.
+  private withWorker(containers: V1Container[], spec: WorkerJobSpec): V1Container[] {
+    const template: V1Container | undefined = containers.find((c) => c.name === WORKER_CONTAINER);
+    const runEnv: V1EnvVar[] = Object.entries(spec.env ?? {}).map(([name, value]) => ({
+      name,
+      value,
+    }));
+    // The run's values win over the template's for the same name.
+    const env: V1EnvVar[] = [
+      ...(template?.env ?? []).filter(({ name }) => !(spec.env && name in spec.env)),
+      ...runEnv,
+    ];
+    const worker: V1Container = {
+      ...template,
+      name: WORKER_CONTAINER,
+      image: spec.image,
+      ...(spec.command && { command: spec.command }),
+      ...(spec.args && { args: spec.args }),
+      ...(env.length && { env }),
+    };
+
+    return template
+      ? containers.map((c) => (c === template ? worker : c))
+      : [...containers, worker];
   }
 
   // The Job name comes from the run, so creating the same run twice is a 409, not a second worker.

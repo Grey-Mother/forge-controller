@@ -35,6 +35,7 @@ The controller talks to the Kubernetes API through `src/integrations/k8s/`:
   kubeconfig's current context locally.
 - `k8s.jobs.ts`: create, get, list, delete and count running worker Jobs, plus the worker Job builder
   (`backoffLimit: 0`, `restartPolicy: Never`, no service-account token, TTL after finish).
+- `k8s.template.ts`: loads the worker Job template (see below).
 - `k8s.pods.ts`: get and list pods (read-only).
 
 ## Concurrency
@@ -56,6 +57,42 @@ waits) and `forge_runner_admission_wait_seconds` (histogram).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
 
+### Worker Job template
+
+Every worker Job starts from a Job manifest, `deploy/worker-job-template.yaml`: resources,
+nodeSelector, tolerations, volumes, sidecars and so on go there. The controller then sets the
+name, namespace, managed-by label, the `worker` container's image/command/args/env, the TTL and the
+safety fields (`backoffLimit: 0`, `restartPolicy: Never`, no service-account token), whatever the
+template says. The file's header lists them.
+
+In the cluster the template comes from a ConfigMap mounted into the controller pod and is read
+for every Job, so an edit applies to the next run without a restart. Kubelet refreshes the mounted
+file about a minute after the ConfigMap changes; mount the whole ConfigMap as below, not with
+`subPath`, which never refreshes. The controller also reads it at startup and will not start with a
+missing or invalid template; one that breaks later fails that Job's creation with a 500 and is
+logged:
+
+```bash
+kubectl -n forge create configmap forge-worker-job-template \
+  --from-file=job.yaml=deploy/worker-job-template.yaml --dry-run=client -o yaml | kubectl apply -f -
+```
+
+```yaml
+# In the controller's Deployment
+volumes:
+  - name: job-template
+    configMap:
+      name: forge-worker-job-template
+containers:
+  - name: forge-controller
+    volumeMounts:
+      - name: job-template
+        mountPath: /etc/forge/job-template
+        readOnly: true
+```
+
+Locally, `K8S_JOB_TEMPLATE_PATH` points at the repo file instead.
+
 Locally, `K8S_IN_CLUSTER=false` uses whatever context `kubectl` is on. Check it before calling the
 debug `POST`/`DELETE` routes.
 
@@ -68,30 +105,31 @@ object is inferred directly from the validators, so there is no separate interfa
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
 
-| Variable                             | Type   | Local                    | Description                                                                          |
-| ------------------------------------ | ------ | ------------------------ | ------------------------------------------------------------------------------------ |
-| `CLUSTER`                            | string | `local`                  | Deployment environment. One of: `local`, `staging`, `production`.                    |
-| `APP_NAME`                           | string | `forge-controller`       | Logical service name, used in logs/metrics.                                          |
-| `LOG_LEVEL`                          | string | `debug`                  | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.              |
-| `PORT`                               | int    | `4500`                   | HTTP server port (`3000` in staging/production).                                     |
-| `HTTP_TIMEOUT`                       | number | `30000`                  | Default HTTP timeout for outbound requests (ms).                                     |
-| `SERVER_KEEP_ALIVE_TIMEOUT`          | int    | `60000`                  | Node server keep-alive timeout (ms).                                                 |
-| `SERVER_SHUTDOWN_TIMEOUT`            | int    | `1`                      | Max time to wait for graceful shutdown (ms).                                         |
-| `SERVER_SHUTDOWN_DELAY`              | int    | `1`                      | Delay before starting graceful shutdown (ms).                                        |
-| `EXIT_ON_PROCESS_ERROR`              | bool   | `false`                  | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.               |
-| `KAFKA_HOST`                         | string | `<host-ip>:9092`         | Kafka broker. Provided by ArgoCD outside local.                                      |
-| `KAFKA_ACKS`                         | number | `1`                      | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.                 |
-| `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local` | Consumer group prefix; CI appends the branch slug.                                   |
-| `KAFKA_SESSION_TIMEOUT`              | number | `9000`                   | Kafka consumer session timeout (ms).                                                 |
-| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `3000`                   | Kafka consumer heartbeat interval (ms).                                              |
-| `K8S_NAMESPACE`                      | string | `forge`                  | Namespace the worker Jobs run in.                                                    |
-| `K8S_IN_CLUSTER`                     | bool   | `false`                  | `true` uses the pod's service account, `false` the local kubeconfig.                 |
-| `K8S_LABEL_PREFIX`                   | string | `forge`                  | Prefix of the worker Job label keys (`<prefix>/managed-by`, `<prefix>/run-id`, ...). |
-| `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`      | Value of the `<prefix>/managed-by` label on worker Jobs.                             |
-| `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                   | `ttlSecondsAfterFinished` on worker Jobs.                                            |
-| `ENABLE_DEBUG_ROUTES`                | bool   | `true`                   | Mount `/v1/k8s/*`. `false` in production.                                            |
-| `RUNNER_MAX_WORKERS`                 | int    | `10`                     | `runner.concurrency.max_workers`: Jobs are created only while fewer run.             |
-| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                  | `runner.concurrency.retry_interval`: sleep between checks when full.                 |
+| Variable                             | Type   | Local                               | Description                                                                               |
+| ------------------------------------ | ------ | ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| `CLUSTER`                            | string | `local`                             | Deployment environment. One of: `local`, `staging`, `production`.                         |
+| `APP_NAME`                           | string | `forge-controller`                  | Logical service name, used in logs/metrics.                                               |
+| `LOG_LEVEL`                          | string | `debug`                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                   |
+| `PORT`                               | int    | `4500`                              | HTTP server port (`3000` in staging/production).                                          |
+| `HTTP_TIMEOUT`                       | number | `30000`                             | Default HTTP timeout for outbound requests (ms).                                          |
+| `SERVER_KEEP_ALIVE_TIMEOUT`          | int    | `60000`                             | Node server keep-alive timeout (ms).                                                      |
+| `SERVER_SHUTDOWN_TIMEOUT`            | int    | `1`                                 | Max time to wait for graceful shutdown (ms).                                              |
+| `SERVER_SHUTDOWN_DELAY`              | int    | `1`                                 | Delay before starting graceful shutdown (ms).                                             |
+| `EXIT_ON_PROCESS_ERROR`              | bool   | `false`                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                    |
+| `KAFKA_HOST`                         | string | `<host-ip>:9092`                    | Kafka broker. Provided by ArgoCD outside local.                                           |
+| `KAFKA_ACKS`                         | number | `1`                                 | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.                      |
+| `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`            | Consumer group prefix; CI appends the branch slug.                                        |
+| `KAFKA_SESSION_TIMEOUT`              | number | `9000`                              | Kafka consumer session timeout (ms).                                                      |
+| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `3000`                              | Kafka consumer heartbeat interval (ms).                                                   |
+| `K8S_NAMESPACE`                      | string | `forge`                             | Namespace the worker Jobs run in.                                                         |
+| `K8S_IN_CLUSTER`                     | bool   | `false`                             | `true` uses the pod's service account, `false` the local kubeconfig.                      |
+| `K8S_LABEL_PREFIX`                   | string | `forge`                             | Prefix of the worker Job label keys (`<prefix>/managed-by`, `<prefix>/run-id`, ...).      |
+| `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`                 | Value of the `<prefix>/managed-by` label on worker Jobs.                                  |
+| `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                              | `ttlSecondsAfterFinished` on worker Jobs.                                                 |
+| `K8S_JOB_TEMPLATE_PATH`              | string | `./deploy/worker-job-template.yaml` | Worker Job template; `/etc/forge/job-template/job.yaml` (ConfigMap mount) in the cluster. |
+| `ENABLE_DEBUG_ROUTES`                | bool   | `true`                              | Mount `/v1/k8s/*`. `false` in production.                                                 |
+| `RUNNER_MAX_WORKERS`                 | int    | `10`                                | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
+| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                             | `runner.concurrency.retry_interval`: sleep between checks when full.                      |
 
 Notes:
 
@@ -262,5 +300,6 @@ src/
     k8s/                 # /v1/k8s debug routes
   docs/swagger.yaml      # OpenAPI spec
 deploy/rbac.yaml         # Namespaced RBAC for the controller
+deploy/worker-job-template.yaml # Worker Job template (the ConfigMap's job.yaml)
 loadEnv.sh               # .env generator (with setv)
 ```

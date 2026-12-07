@@ -3,6 +3,7 @@ import { createApplication } from './app';
 import { K8sClient } from './integrations/k8s/k8s.client';
 import { JobsRepository } from './integrations/k8s/k8s.jobs';
 import { PodsRepository } from './integrations/k8s/k8s.pods';
+import { loadJobTemplate } from './integrations/k8s/k8s.template';
 import { CapacityGate } from './runner/capacity';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
@@ -10,6 +11,9 @@ import { env } from './helpers/env';
 import http, { Server } from 'http';
 
 async function startServer(clients: Client[]): Promise<void> {
+  // Fail fast on a missing or invalid template; JobsRepository reads it again for every Job.
+  loadJobTemplate(env.K8S_JOB_TEMPLATE_PATH);
+
   K8sClient.init();
   clients.push(K8sClient);
 
@@ -18,6 +22,7 @@ async function startServer(clients: Client[]): Promise<void> {
     env.K8S_NAMESPACE,
     env.K8S_MANAGED_BY_LABEL,
     env.K8S_LABEL_PREFIX,
+    () => loadJobTemplate(env.K8S_JOB_TEMPLATE_PATH),
   );
   const pods: PodsRepository = new PodsRepository(K8sClient.getCoreApi(), env.K8S_NAMESPACE);
 

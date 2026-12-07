@@ -20,9 +20,6 @@ rules:
     resources: ['pods']
     verbs: ['get', 'list', 'watch']
   - apiGroups: ['']
-    resources: ['configmaps', 'secrets']
-    verbs: ['create', 'delete']
-  - apiGroups: ['']
     resources: ['events']
     verbs: ['create', 'list', 'watch']
 ---

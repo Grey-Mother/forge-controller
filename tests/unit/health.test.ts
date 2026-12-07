@@ -40,4 +40,25 @@ describe('When a dependency check fails', function () {
       dependencies: ['k8s'],
     });
   });
+
+  it('should report a check that outlasts the timeout as unhealthy', async function () {
+    const service = new HealthService(
+      { k8s: () => new Promise<boolean>(() => undefined), other: async () => true },
+      10,
+    );
+
+    await expect(service.getHealth()).resolves.toEqual({
+      status: 'DEGRADED',
+      dependencies: ['k8s'],
+    });
+  });
+
+  it('should report a check that throws as unhealthy', async function () {
+    const service = new HealthService({ k8s: () => Promise.reject(new Error('boom')) });
+
+    await expect(service.getHealth()).resolves.toEqual({
+      status: 'DEGRADED',
+      dependencies: ['k8s'],
+    });
+  });
 });

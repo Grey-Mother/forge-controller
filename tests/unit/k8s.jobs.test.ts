@@ -8,6 +8,34 @@ const NAMESPACE = 'forge';
 const MANAGED_BY = 'runner-controller';
 const PREFIX = 'forge.example.com';
 const Labels = labelKeys(PREFIX);
+const TEMPLATE: V1Job = {
+  apiVersion: 'batch/v1',
+  kind: 'Job',
+  metadata: { labels: { team: 'forge' }, annotations: { note: 'from-template' } },
+  spec: {
+    backoffLimit: 6,
+    template: {
+      metadata: { labels: { tier: 'worker' } },
+      spec: {
+        restartPolicy: 'OnFailure',
+        automountServiceAccountToken: true,
+        nodeSelector: { pool: 'workers' },
+        containers: [
+          {
+            name: 'worker',
+            image: 'placeholder',
+            resources: { limits: { memory: '1Gi' } },
+            env: [
+              { name: 'KEEP', value: 'template' },
+              { name: 'OVERRIDE', value: 'template' },
+            ],
+          },
+          { name: 'sidecar', image: 'proxy:1' },
+        ],
+      },
+    },
+  },
+};
 
 function apiError(code: number): ApiException<string> {
   return new ApiException(code, `HTTP ${code}`, '', {});
@@ -32,31 +60,133 @@ describe('JobsRepository', function () {
 
   beforeEach(function () {
     api = mockBatchApi();
-    jobs = new JobsRepository(api as unknown as BatchV1Api, NAMESPACE, MANAGED_BY, PREFIX);
+    jobs = new JobsRepository(
+      api as unknown as BatchV1Api,
+      NAMESPACE,
+      MANAGED_BY,
+      PREFIX,
+      () => TEMPLATE,
+    );
   });
 
   describe('buildWorkerJob', function () {
-    it('should build a one-shot Job with the managed-by label and no pod token', function () {
-      const built: V1Job = jobs.buildWorkerJob({
+    function build(): V1Job {
+      return jobs.buildWorkerJob({
         name: 'fac-123-build-2',
         image: 'busybox:1.37',
         command: ['sh', '-c', 'echo hi'],
+        env: { OVERRIDE: 'run', ADDED: 'run' },
         labels: { [Labels.STATION]: 'build', [Labels.MANAGED_BY]: 'someone-else' },
         ttlSecondsAfterFinished: 3600,
       });
+    }
 
-      expect(built.metadata).toEqual({
+    it('should set name, namespace and labels on top of the template', function () {
+      expect(build().metadata).toEqual({
         name: 'fac-123-build-2',
         namespace: NAMESPACE,
-        labels: { [Labels.STATION]: 'build', [Labels.MANAGED_BY]: MANAGED_BY },
+        annotations: { note: 'from-template' },
+        labels: { team: 'forge', [Labels.STATION]: 'build', [Labels.MANAGED_BY]: MANAGED_BY },
       });
+      expect(build().spec?.template.metadata?.labels).toEqual({
+        tier: 'worker',
+        [Labels.STATION]: 'build',
+        [Labels.MANAGED_BY]: MANAGED_BY,
+      });
+    });
+
+    it('should enforce the safety fields whatever the template says', function () {
+      const built: V1Job = build();
+
       expect(built.spec).toMatchObject({ backoffLimit: 0, ttlSecondsAfterFinished: 3600 });
       expect(built.spec?.template.spec).toMatchObject({
         restartPolicy: 'Never',
         automountServiceAccountToken: false,
-        containers: [{ name: 'worker', image: 'busybox:1.37', command: ['sh', '-c', 'echo hi'] }],
       });
-      expect(built.spec?.template.metadata?.labels?.[Labels.MANAGED_BY]).toBe(MANAGED_BY);
+    });
+
+    it('should keep the template pod settings and fill the worker container', function () {
+      const podSpec = build().spec?.template.spec;
+
+      expect(podSpec?.nodeSelector).toEqual({ pool: 'workers' });
+      expect(podSpec?.containers).toEqual([
+        {
+          name: 'worker',
+          image: 'busybox:1.37',
+          command: ['sh', '-c', 'echo hi'],
+          resources: { limits: { memory: '1Gi' } },
+          env: [
+            { name: 'KEEP', value: 'template' },
+            { name: 'OVERRIDE', value: 'run' },
+            { name: 'ADDED', value: 'run' },
+          ],
+        },
+        { name: 'sidecar', image: 'proxy:1' },
+      ]);
+    });
+
+    it('should not change the template between builds', function () {
+      build();
+
+      expect(TEMPLATE.spec?.backoffLimit).toBe(6);
+      expect(TEMPLATE.spec?.template.spec?.containers[0].image).toBe('placeholder');
+    });
+
+    it('should add a worker container when the template has none', function () {
+      const bare = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: { template: { spec: { containers: [] } } },
+        }),
+      );
+
+      expect(
+        bare.buildWorkerJob({ name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 }).spec
+          ?.template.spec?.containers,
+      ).toEqual([{ name: 'worker', image: 'busybox' }]);
+    });
+
+    it('should read the template again for every Job', function () {
+      const readTemplate = vi
+        .fn<() => V1Job>()
+        .mockReturnValueOnce(TEMPLATE)
+        .mockReturnValueOnce({
+          ...TEMPLATE,
+          spec: { ...TEMPLATE.spec!, activeDeadlineSeconds: 900 },
+        });
+      const live = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        readTemplate,
+      );
+      const spec = { name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 };
+
+      expect(live.buildWorkerJob(spec).spec?.activeDeadlineSeconds).toBeUndefined();
+      expect(live.buildWorkerJob(spec).spec?.activeDeadlineSeconds).toBe(900);
+      expect(readTemplate).toHaveBeenCalledTimes(2);
+    });
+
+    it('should make no Job when the template cannot be read', function () {
+      const broken = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => {
+          throw new Error('Cannot read the worker Job template');
+        },
+      );
+
+      expect(() =>
+        broken.buildWorkerJob({ name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 }),
+      ).toThrow('Cannot read');
     });
   });
 
