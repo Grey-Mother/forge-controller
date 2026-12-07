@@ -20,8 +20,9 @@ Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). 
 `K8S_NAMESPACE` namespace directly and bypass the admission checks:
 
 - `GET /v1/k8s/jobs?labelSelector=` · `GET /v1/k8s/jobs/:name` · `GET /v1/k8s/jobs/:name/pods`
-- `GET /v1/k8s/jobs/running-count`: the capacity count (managed-by label, not Complete or Failed)
-- `POST /v1/k8s/jobs`: create a worker Job (`{ name, image, command?, args?, env?, labels? }`)
+- `GET /v1/k8s/running-count`: the capacity count (managed-by label, not Complete or Failed)
+- `POST /v1/k8s/jobs`: create a worker Job
+  (`{ name, image, command?, args?, env?, labels?, activeDeadlineSeconds? }`)
 - `DELETE /v1/k8s/jobs/:name`: delete a Job and its pods
 - `GET /v1/k8s/pods?labelSelector=` · `GET /v1/k8s/pods/:name`
 
@@ -30,9 +31,12 @@ Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). 
 The controller talks to the Kubernetes API through `src/integrations/k8s/`:
 
 - `k8s.client.ts`: loads the pod's service account in the cluster (`K8S_IN_CLUSTER=true`) or your
-  kubeconfig's current context locally.
+  kubeconfig's current context locally. At startup it lists one pod in `K8S_NAMESPACE` and the
+  controller will not start if that fails (API server unreachable, wrong RBAC or namespace).
+  `/health` does not call the Kubernetes API; probing it on every call would load the API server
+  and flood the logs during an outage.
 - `k8s.jobs.ts`: create, get, list, delete and count running worker Jobs, plus the worker Job builder
-  (`backoffLimit: 0`, `restartPolicy: Never`, no service-account token, TTL after finish).
+  (one pod, never retried, no service-account token, TTL after finish; see below).
 - `k8s.template.ts`: loads the worker Job template (see below).
 - `k8s.pods.ts`: get and list pods (read-only).
 
@@ -42,8 +46,20 @@ Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.
 
 Every worker Job starts from a Job manifest (a `batch/v1` Job): resources, nodeSelector,
 tolerations, volumes, sidecars and so on go there. The controller then sets the name, namespace,
-managed-by label, the `worker` container's image/command/args/env, the TTL and the safety fields
-(`backoffLimit: 0`, `restartPolicy: Never`, no service-account token), whatever the template says. The header of `local/worker-job-template.yaml` lists them.
+managed-by label, the `worker` container's image/command/args/env and the TTL, and enforces the
+safety fields below, whatever the template says. The header of `local/worker-job-template.yaml`
+lists them too.
+
+| Field                                             | Value          | Why                                                                                                                       |
+| ------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `spec.parallelism`, `spec.completions`            | `1`            | One Job is one worker. The capacity check counts running Jobs, not pods, so a multi-pod Job would run past `max_workers`. |
+| `spec.suspend`                                    | `false`        | A suspended Job never starts a pod but still counts as running, so it would hold a capacity slot forever.                 |
+| `spec.backoffLimit`                               | `0`            | Kubernetes never retries a failed worker; retries belong to the orchestrator, which decides whether and how to rerun.     |
+| `spec.selector`, `spec.manualSelector`            | removed        | Kubernetes generates the selector from the Job's uid. A hand-written one could match, and adopt, another Job's pods.      |
+| `spec.ttlSecondsAfterFinished`                    | env TTL        | Kubernetes deletes the finished Job and its pod after `K8S_JOB_TTL_AFTER_FINISHED_SECONDS`, so they do not pile up.       |
+| `spec.template.spec.restartPolicy`                | `Never`        | A failed container is not restarted in place; together with `backoffLimit: 0` a failure ends the Job.                     |
+| `spec.template.spec.automountServiceAccountToken` | `false`        | Worker code gets no Kubernetes API token, so it cannot act on the cluster.                                                |
+| `<prefix>/managed-by` label (Job and pod)         | managed-by env | The running-Job count and the dashboards select on it; a run's or template's labels cannot change it.                     |
 
 In the cluster the template comes from the `forge-worker-job-template` ConfigMap (key `job.yaml`),
 which lives with the controller's deployment manifests, not in this repo. It is mounted into the

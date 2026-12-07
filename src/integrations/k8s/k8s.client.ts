@@ -37,16 +37,19 @@ class _K8sClient {
     return this.coreApi;
   }
 
-  // Cheapest call the controller's Role allows: list one pod in its own namespace.
-  async health(): Promise<boolean> {
+  /**
+   * Startup check: the API server is reachable and the controller's Role works in its namespace.
+   * Cheapest call the Role allows: list one pod. Throws, so a bad kubeconfig, RBAC or namespace
+   * stops the process at startup. Not part of /health: probing it on every call would load the API
+   * server and flood the logs during an outage.
+   */
+  async verifyAccess(): Promise<void> {
     try {
       await this.getCoreApi().listNamespacedPod({ namespace: env.K8S_NAMESPACE, limit: 1 });
-
-      return true;
     } catch (err) {
-      logger.error({ err }, 'Kubernetes health check failed');
-
-      return false;
+      throw new Error(`Cannot reach the Kubernetes API in namespace '${env.K8S_NAMESPACE}'`, {
+        cause: err,
+      });
     }
   }
 

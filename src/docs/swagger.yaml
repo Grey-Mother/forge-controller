@@ -65,7 +65,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
-  /v1/k8s/jobs/running-count:
+  /v1/k8s/running-count:
     get:
       summary: Count running worker Jobs (managed-by label, not Complete or Failed)
       tags: [K8s]

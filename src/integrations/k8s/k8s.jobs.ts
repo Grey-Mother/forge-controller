@@ -42,6 +42,9 @@ export class JobsRepository {
   buildWorkerJob(spec: WorkerJobSpec): V1Job {
     // Fresh per call; nothing below mutates it, every level is copied.
     const base: V1Job = this.readTemplate();
+    // Dropped from the template: Kubernetes generates the selector from the Job's uid, and a
+    // hand-written one could match (and adopt) another Job's pods.
+    const { selector: _selector, manualSelector: _manualSelector, ...baseSpec } = base.spec!;
     const podTemplate = base.spec!.template;
     const podSpec: V1PodSpec = podTemplate.spec!;
     const jobLabels: Record<string, string> = {
@@ -65,7 +68,13 @@ export class JobsRepository {
         labels: jobLabels,
       },
       spec: {
-        ...base.spec,
+        ...baseSpec,
+        // One pod per Job: the running-Job count is the capacity check, so a Job must be one worker.
+        parallelism: 1,
+        completions: 1,
+        // A suspended Job never starts a pod but still counts as running, holding a slot forever.
+        suspend: false,
+        // Never retried by Kubernetes: retries belong to the orchestrator.
         backoffLimit: 0,
         ttlSecondsAfterFinished: spec.ttlSecondsAfterFinished,
         ...(spec.activeDeadlineSeconds !== undefined && {
@@ -93,7 +102,7 @@ export class JobsRepository {
     }));
     // The run's values win over the template's for the same name.
     const env: V1EnvVar[] = [
-      ...(template?.env ?? []).filter(({ name }) => !(spec.env && name in spec.env)),
+      ...(template?.env ?? []).filter(({ name }) => !(spec.env && Object.hasOwn(spec.env, name))),
       ...runEnv,
     ];
     const worker: V1Container = {
