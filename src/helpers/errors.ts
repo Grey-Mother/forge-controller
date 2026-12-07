@@ -32,6 +32,12 @@ export class BadRequestError extends AppError {
   }
 }
 
+export class TooManyRequestsError extends AppError {
+  constructor(message: string, detail?: string) {
+    super(HttpStatusCodes.TOO_MANY_REQUESTS, message, detail);
+  }
+}
+
 export class ConflictError extends AppError {
   constructor(message: string, detail?: string) {
     super(HttpStatusCodes.CONFLICT, message, detail);

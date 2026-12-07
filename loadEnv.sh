@@ -205,6 +205,8 @@ setv K8S_NAMESPACE=forge # Namespace the worker Jobs run in; the controller's Ro
 setv K8S_LABEL_PREFIX=forge # Prefix of the worker Job label keys (<prefix>/managed-by, <prefix>/run-id, ...)
 setv K8S_MANAGED_BY_LABEL=runner-controller # Value of the <prefix>/managed-by label on worker Jobs
 setv K8S_JOB_TTL_AFTER_FINISHED_SECONDS=3600 # Kubernetes deletes a finished Job (and its pod) after this
+setv RUNNER_MAX_WORKERS=10 # runner.concurrency.max_workers: a Job is created only while fewer worker Jobs run
+setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep between capacity checks when full
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
 
 # Env-specific blocks (only what differs)

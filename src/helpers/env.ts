@@ -45,6 +45,8 @@ const env = cleanEnv(process.env, {
   K8S_LABEL_PREFIX: labelPrefix(),
   K8S_JOB_TTL_AFTER_FINISHED_SECONDS: int(),
   ENABLE_DEBUG_ROUTES: bool(),
+  RUNNER_MAX_WORKERS: int(),
+  RUNNER_RETRY_INTERVAL_MS: int(),
 });
 
 export { env };

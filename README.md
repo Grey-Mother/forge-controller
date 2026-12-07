@@ -21,7 +21,9 @@ Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). 
 
 - `GET /v1/k8s/jobs?labelSelector=` · `GET /v1/k8s/jobs/:name` · `GET /v1/k8s/jobs/:name/pods`
 - `GET /v1/k8s/jobs/running-count`: the capacity count (managed-by label, not Complete or Failed)
-- `POST /v1/k8s/jobs`: create a worker Job (`{ name, image, command?, args?, env?, labels? }`)
+- `POST /v1/k8s/jobs`: create a worker Job (`{ name, image, command?, args?, env?, labels? }`). Answers
+  `429` with `Retry-After` when `RUNNER_MAX_WORKERS` Jobs are already running.
+- `GET /v1/k8s/capacity`: the capacity decision (`admitted`, `running`, `maxWorkers`, `blockedBy`)
 - `DELETE /v1/k8s/jobs/:name`: delete a Job and its pods
 - `GET /v1/k8s/pods?labelSelector=` · `GET /v1/k8s/pods/:name`
 
@@ -34,6 +36,23 @@ The controller talks to the Kubernetes API through `src/integrations/k8s/`:
 - `k8s.jobs.ts`: create, get, list, delete and count running worker Jobs, plus the worker Job builder
   (`backoffLimit: 0`, `restartPolicy: Never`, no service-account token, TTL after finish).
 - `k8s.pods.ts`: get and list pods (read-only).
+
+## Concurrency
+
+`src/runner/capacity.ts` holds the capacity check from the design. A Job is created only while the
+running worker Jobs (managed-by label, not Complete or Failed) are below `RUNNER_MAX_WORKERS`.
+Kubernetes is the count, so the controller keeps no state.
+
+- `CapacityGate.check()`: one decision, `admitted` or blocked by `global`.
+- `CapacityGate.waitForCapacity({ signal, onWait })`: checks, and while there is no room calls
+  `onWait` (for the Kafka heartbeat), sleeps `RUNNER_RETRY_INTERVAL_MS` and checks again. A failed
+  count waits too. `signal` stops it on shutdown. The Kafka loop will call this before creating a Job.
+
+`max_workers` is a soft limit: replicas do not coordinate, so the count can briefly exceed it by at
+most one Job per replica.
+
+Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (1 while a request
+waits) and `forge_runner_admission_wait_seconds` (histogram).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
 
@@ -71,6 +90,8 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`      | Value of the `<prefix>/managed-by` label on worker Jobs.                             |
 | `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                   | `ttlSecondsAfterFinished` on worker Jobs.                                            |
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                   | Mount `/v1/k8s/*`. `false` in production.                                            |
+| `RUNNER_MAX_WORKERS`                 | int    | `10`                     | `runner.concurrency.max_workers`: Jobs are created only while fewer run.             |
+| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                  | `runner.concurrency.retry_interval`: sleep between checks when full.                 |
 
 Notes:
 
@@ -234,6 +255,7 @@ src/
     graceful-shutdown.ts # Graceful shutdown handler
   integrations/kafka/    # Generic Kafka consumer (station.requested, not wired yet)
   integrations/k8s/      # Kubernetes client, Jobs and Pods repositories
+  runner/                # Capacity check (max_workers) and runner metrics
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator
   servers/
     health/              # /health

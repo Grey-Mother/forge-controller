@@ -3,6 +3,7 @@ import { createApplication } from './app';
 import { K8sClient } from './integrations/k8s/k8s.client';
 import { JobsRepository } from './integrations/k8s/k8s.jobs';
 import { PodsRepository } from './integrations/k8s/k8s.pods';
+import { CapacityGate } from './runner/capacity';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
@@ -20,9 +21,15 @@ async function startServer(clients: Client[]): Promise<void> {
   );
   const pods: PodsRepository = new PodsRepository(K8sClient.getCoreApi(), env.K8S_NAMESPACE);
 
+  const capacity: CapacityGate = new CapacityGate(jobs, {
+    maxWorkers: env.RUNNER_MAX_WORKERS,
+    retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS,
+  });
+
   const app = await createApplication({
     jobs,
     pods,
+    capacity,
     jobTtlSeconds: env.K8S_JOB_TTL_AFTER_FINISHED_SECONDS,
   });
   const server: Server = http.createServer();

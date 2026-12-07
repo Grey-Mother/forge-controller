@@ -1,16 +1,28 @@
 import { K8sController } from '../../src/servers/k8s/k8s.controller';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { PodsRepository } from '../../src/integrations/k8s/k8s.pods';
-import { BadRequestError, NotFoundError } from '../../src/helpers/errors';
+import { BadRequestError, NotFoundError, TooManyRequestsError } from '../../src/helpers/errors';
+import { CapacityGate } from '../../src/runner/capacity';
 import HttpStatusCodes from 'http-status-codes';
 import { V1Job } from '@kubernetes/client-node';
 import { Context } from 'koa';
 import { vi } from 'vitest';
 
+// logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
+vi.mock('../../src/helpers/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
 function context(fields: Partial<Context> & { body?: unknown } = {}): Context {
   const { body, ...rest } = fields;
 
-  return { query: {}, params: {}, request: { body }, ...rest } as unknown as Context;
+  return {
+    query: {},
+    params: {},
+    request: { body },
+    set: vi.fn(),
+    ...rest,
+  } as unknown as Context;
 }
 
 describe('K8sController', function () {
@@ -26,6 +38,7 @@ describe('K8sController', function () {
   const controller = new K8sController(
     jobs as unknown as JobsRepository,
     pods as unknown as PodsRepository,
+    new CapacityGate(jobs, { maxWorkers: 2, retryIntervalMs: 15_000 }),
     3600,
   );
 
@@ -37,6 +50,7 @@ describe('K8sController', function () {
     const created: V1Job = { metadata: { name: 'fac-1-build-1' }, status: {} };
     jobs.buildWorkerJob.mockReturnValue(created);
     jobs.create.mockResolvedValue(created);
+    jobs.countRunning.mockResolvedValue(1);
     const ctx = context({ body: { name: 'fac-1-build-1', image: 'busybox:1.37' } });
 
     await controller.createJob(ctx);
@@ -48,6 +62,24 @@ describe('K8sController', function () {
     });
     expect(ctx.status).toBe(HttpStatusCodes.CREATED);
     expect(ctx.body).toMatchObject({ name: 'fac-1-build-1', running: true });
+  });
+
+  it('should refuse with 429 and Retry-After when max_workers Jobs are running', async function () {
+    jobs.countRunning.mockResolvedValue(2);
+    const ctx = context({ body: { name: 'fac-1-build-1', image: 'busybox:1.37' } });
+
+    await expect(controller.createJob(ctx)).rejects.toBeInstanceOf(TooManyRequestsError);
+    expect(ctx.set).toHaveBeenCalledWith('Retry-After', '15');
+    expect(jobs.create).not.toHaveBeenCalled();
+  });
+
+  it('should report the capacity decision', async function () {
+    jobs.countRunning.mockResolvedValue(2);
+    const ctx = context();
+
+    await controller.getCapacity(ctx);
+
+    expect(ctx.body).toEqual({ admitted: false, running: 2, maxWorkers: 2, blockedBy: 'global' });
   });
 
   it('should reject an invalid Job name with a 400', async function () {

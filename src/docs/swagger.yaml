@@ -62,6 +62,16 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          description: No capacity (max_workers Jobs running); retry after the Retry-After seconds
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -134,6 +144,20 @@ paths:
                   $ref: '#/components/schemas/PodSummary'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/k8s/capacity:
+    get:
+      summary: Run the capacity check (running worker Jobs vs max_workers)
+      tags: [K8s]
+      responses:
+        '200':
+          description: Capacity decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CapacityDecision'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -277,6 +301,20 @@ components:
             type: string
         activeDeadlineSeconds:
           type: integer
+
+    CapacityDecision:
+      type: object
+      required: [admitted, running, maxWorkers]
+      properties:
+        admitted:
+          type: boolean
+        running:
+          type: integer
+        maxWorkers:
+          type: integer
+        blockedBy:
+          type: string
+          enum: [global]
 
     JobSummary:
       type: object
