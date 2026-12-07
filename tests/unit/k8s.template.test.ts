@@ -11,8 +11,8 @@ function write(content: string): string {
 }
 
 describe('loadJobTemplate', function () {
-  it('should load the repo template', function () {
-    const template = loadJobTemplate(join(__dirname, '../../deploy/worker-job-template.yaml'));
+  it('should load the local template', function () {
+    const template = loadJobTemplate(join(__dirname, '../../local/worker-job-template.yaml'));
 
     expect(template.kind).toBe('Job');
     expect(template.spec?.template.spec?.containers[0].name).toBe('worker');

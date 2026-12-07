@@ -224,7 +224,7 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug
     setv K8S_IN_CLUSTER=false # Uses your kubeconfig's current context
-    setv K8S_JOB_TEMPLATE_PATH=./deploy/worker-job-template.yaml # The repo copy; no ConfigMap mount locally
+    setv K8S_JOB_TEMPLATE_PATH=./local/worker-job-template.yaml # Local-only template; no ConfigMap mount locally
     setv ENABLE_DEBUG_ROUTES=true
     ;;
 
