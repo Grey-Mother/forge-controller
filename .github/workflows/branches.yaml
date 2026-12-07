@@ -1,0 +1,147 @@
+name: 🌱 deploy:branch
+run-name: CI/CD pipeline for '${{ github.event.repository.name }}:${{ github.ref_name }}'
+
+on:
+  push:
+    branches: ['**'] # Trigger on pushes to all branches
+    tags-ignore: ['*'] # Ignore all tags
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time per branch, so an older build can never finish last and own the image tag.
+# Branches cancel the older run; main queues, so its runs finish in push order.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm prettier:check
+      - run: pnpm type-check
+
+  # Advisory: nothing depends on it. Fails only on updates inside the package.json semver ranges.
+  outdated:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Not `pnpm outdated --compatible`: that also exits 1 for deprecated packages with no update.
+      - run: |
+          # pnpm can print [WARN] lines to stdout, which would corrupt the JSON
+          pnpm outdated --format json | grep -v '^\[WARN\]' > outdated.json || true
+          [ -s outdated.json ] || echo '{}' > outdated.json
+          node -e "
+            const data = require('./outdated.json');
+            console.table(data, ['current', 'wanted', 'latest']);
+            const stale = Object.entries(data).filter(([, info]) => info.current !== info.wanted);
+            if (stale.length) {
+              console.log('Run: pnpm up ' + stale.map(([pkg, info]) => pkg + '@' + info.wanted).join(' '));
+              process.exit(1);
+            }
+          "
+
+  tests-unit:
+    name: tests:unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm unit-tests
+
+  # Image names follow the reusable backend CI: <repo>/main:main, <repo>/branches:<branch-slug>.
+  # tags.yaml adds <repo>/tags:<version>.
+  # Each architecture builds on its own native runner and pushes by digest (no tag);
+  # build-merge joins the two digests under the one real tag.
+  build:
+    name: build:${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      amd64: ${{ steps.build.outputs.amd64 }} # each matrix leg sets only its own digest
+      arm64: ${{ steps.build.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve image name
+        id: image
+        run: |
+          REPO="ghcr.io/${GITHUB_REPOSITORY,,}" # ghcr rejects uppercase
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            IMAGE="$REPO/main:main"
+          else
+            TAG=$(sh .github/scripts/slug.sh "$GITHUB_REF_NAME") # same script as cleanup.yaml
+            IMAGE="$REPO/branches:$TAG"
+          fi
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push image by digest
+        id: build
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          docker buildx create --use --driver docker-container
+          docker buildx build --provenance=false --metadata-file meta.json \
+            --output "type=image,name=${IMAGE%:*},push=true,push-by-digest=true" .
+          echo "${{ matrix.arch }}=$(jq -r '."containerimage.digest"' meta.json)" >> "$GITHUB_OUTPUT"
+
+  build-merge:
+    name: build:merge
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    outputs:
+      ref: ${{ steps.merge.outputs.ref }} # image@digest of the merged multi-arch image
+    steps:
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - id: merge
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+          AMD64: ${{ needs.build.outputs.amd64 }}
+          ARM64: ${{ needs.build.outputs.arm64 }}
+        run: |
+          docker buildx imagetools create -t "$IMAGE" "${IMAGE%:*}@$AMD64" "${IMAGE%:*}@$ARM64"
+          docker buildx imagetools inspect "$IMAGE" # prints the merged tag's digest and both platforms
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "ref=${IMAGE%:*}@$DIGEST" >> "$GITHUB_OUTPUT"
+
+  # tests:integration (devstack + this run's image, as in koa-be-template) comes back once
+  # tests/integration exists; with no test files vitest would fail the job.
