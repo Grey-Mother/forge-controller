@@ -1,6 +1,7 @@
 # Base of every worker Job. In the cluster it is the `job.yaml` key of the
 # `forge-worker-job-template` ConfigMap, mounted into the controller at K8S_JOB_TEMPLATE_PATH;
-# locally the controller reads this file directly. Read once at startup: restart after a change.
+# locally the controller reads this file directly. Read for every Job: an edit to the ConfigMap
+# applies to the next run once kubelet refreshes the mount (about a minute).
 #
 # The controller always sets, whatever is written here:
 #   metadata.name, metadata.namespace, the <prefix>/managed-by label (Job and pod),

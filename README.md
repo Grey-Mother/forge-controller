@@ -46,8 +46,12 @@ name, namespace, managed-by label, the `worker` container's image/command/args/e
 safety fields (`backoffLimit: 0`, `restartPolicy: Never`, no service-account token), whatever the
 template says. The file's header lists them.
 
-In the cluster the template comes from a ConfigMap mounted into the controller pod and is read once
-at startup (restart the controller after changing it; a bad template stops startup):
+In the cluster the template comes from a ConfigMap mounted into the controller pod and is read
+for every Job, so an edit applies to the next run without a restart. Kubelet refreshes the mounted
+file about a minute after the ConfigMap changes; mount the whole ConfigMap as below, not with
+`subPath`, which never refreshes. The controller also reads it at startup and will not start with a
+missing or invalid template; one that breaks later fails that Job's creation with a 500 and is
+logged:
 
 ```bash
 kubectl -n forge create configmap forge-worker-job-template \

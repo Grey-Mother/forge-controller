@@ -65,7 +65,7 @@ describe('JobsRepository', function () {
       NAMESPACE,
       MANAGED_BY,
       PREFIX,
-      TEMPLATE,
+      () => TEMPLATE,
     );
   });
 
@@ -133,16 +133,60 @@ describe('JobsRepository', function () {
     });
 
     it('should add a worker container when the template has none', function () {
-      const bare = new JobsRepository(api as unknown as BatchV1Api, NAMESPACE, MANAGED_BY, PREFIX, {
-        apiVersion: 'batch/v1',
-        kind: 'Job',
-        spec: { template: { spec: { containers: [] } } },
-      });
+      const bare = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: { template: { spec: { containers: [] } } },
+        }),
+      );
 
       expect(
         bare.buildWorkerJob({ name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 }).spec
           ?.template.spec?.containers,
       ).toEqual([{ name: 'worker', image: 'busybox' }]);
+    });
+
+    it('should read the template again for every Job', function () {
+      const readTemplate = vi
+        .fn<() => V1Job>()
+        .mockReturnValueOnce(TEMPLATE)
+        .mockReturnValueOnce({
+          ...TEMPLATE,
+          spec: { ...TEMPLATE.spec!, activeDeadlineSeconds: 900 },
+        });
+      const live = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        readTemplate,
+      );
+      const spec = { name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 };
+
+      expect(live.buildWorkerJob(spec).spec?.activeDeadlineSeconds).toBeUndefined();
+      expect(live.buildWorkerJob(spec).spec?.activeDeadlineSeconds).toBe(900);
+      expect(readTemplate).toHaveBeenCalledTimes(2);
+    });
+
+    it('should make no Job when the template cannot be read', function () {
+      const broken = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => {
+          throw new Error('Cannot read the worker Job template');
+        },
+      );
+
+      expect(() =>
+        broken.buildWorkerJob({ name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 }),
+      ).toThrow('Cannot read');
     });
   });
 

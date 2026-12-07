@@ -25,8 +25,9 @@ export class JobsRepository {
     private readonly namespace: string,
     private readonly managedBy: string,
     labelPrefix: string,
-    // Validated by loadJobTemplate: a batch/v1 Job with spec.template.spec.
-    private readonly template: V1Job,
+    // Called for every Job, so a ConfigMap edit applies to the next run. Must return a batch/v1
+    // Job with spec.template.spec (loadJobTemplate checks it) and throw when it cannot.
+    private readonly readTemplate: () => V1Job,
   ) {
     this.labels = labelKeys(labelPrefix);
   }
@@ -36,9 +37,11 @@ export class JobsRepository {
    * The run sets the name, labels and the 'worker' container's image/command/args/env; the code
    * always enforces one pod, never retried by Kubernetes (retries belong to the orchestrator), no
    * Kubernetes access from inside the pod, and removal by Kubernetes after its TTL.
+   * The template is read fresh each time; if it cannot be read the build throws and no Job is made.
    */
   buildWorkerJob(spec: WorkerJobSpec): V1Job {
-    const base: V1Job = structuredClone(this.template);
+    // Fresh per call; nothing below mutates it, every level is copied.
+    const base: V1Job = this.readTemplate();
     const podTemplate = base.spec!.template;
     const podSpec: V1PodSpec = podTemplate.spec!;
     const jobLabels: Record<string, string> = {
