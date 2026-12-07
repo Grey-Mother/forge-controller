@@ -261,10 +261,12 @@ components:
           example: busybox:1.37
         command:
           type: array
+          minItems: 1
           items:
             type: string
         args:
           type: array
+          minItems: 1
           items:
             type: string
         env:

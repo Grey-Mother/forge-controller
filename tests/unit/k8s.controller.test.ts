@@ -63,6 +63,15 @@ describe('K8sController', function () {
     await expect(controller.createJob(ctx)).rejects.toBeInstanceOf(BadRequestError);
   });
 
+  it('should reject an empty command or args with a 400', async function () {
+    for (const extra of [{ command: [] }, { args: [] }]) {
+      const ctx = context({ body: { name: 'a', image: 'busybox', ...extra } });
+
+      await expect(controller.createJob(ctx)).rejects.toBeInstanceOf(BadRequestError);
+    }
+    expect(jobs.create).not.toHaveBeenCalled();
+  });
+
   it('should answer 404 for a missing Job', async function () {
     jobs.get.mockResolvedValue(undefined);
 

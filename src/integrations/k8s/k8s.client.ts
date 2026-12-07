@@ -1,6 +1,9 @@
 import { BatchV1Api, CoreV1Api, KubeConfig } from '@kubernetes/client-node';
+import { setTimeout as sleep } from 'timers/promises';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
+
+const STARTUP_CHECK_TIMEOUT_MS: number = 10_000;
 
 class _K8sClient {
   private batchApi?: BatchV1Api;
@@ -43,13 +46,24 @@ class _K8sClient {
    * stops the process at startup. Not part of /health: probing it on every call would load the API
    * server and flood the logs during an outage.
    */
-  async verifyAccess(): Promise<void> {
+  async verifyAccess(timeoutMs: number = STARTUP_CHECK_TIMEOUT_MS): Promise<void> {
+    // The client sets no request timeout: an API server that hangs (dropped packets) rather than
+    // refuses would stall startup before listen, with nothing logged.
+    const timer: AbortController = new AbortController();
+
     try {
-      await this.getCoreApi().listNamespacedPod({ namespace: env.K8S_NAMESPACE, limit: 1 });
+      await Promise.race([
+        this.getCoreApi().listNamespacedPod({ namespace: env.K8S_NAMESPACE, limit: 1 }),
+        sleep(timeoutMs, undefined, { signal: timer.signal }).then(() => {
+          throw new Error(`No answer within ${timeoutMs}ms`);
+        }),
+      ]);
     } catch (err) {
       throw new Error(`Cannot reach the Kubernetes API in namespace '${env.K8S_NAMESPACE}'`, {
         cause: err,
       });
+    } finally {
+      timer.abort();
     }
   }
 

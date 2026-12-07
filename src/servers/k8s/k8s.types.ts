@@ -21,8 +21,9 @@ export const createJobSchema = z
   .object({
     name: dnsLabel,
     image: z.string().min(1),
-    command: z.array(z.string()).optional(),
-    args: z.array(z.string()).optional(),
+    // Non-empty: an empty array would replace the template's command/args with nothing.
+    command: z.array(z.string()).min(1).optional(),
+    args: z.array(z.string()).min(1).optional(),
     env: z.record(z.string(), z.string()).optional(),
     labels: z.record(z.string(), z.string()).optional(),
     activeDeadlineSeconds: z.number().int().positive().optional(),
