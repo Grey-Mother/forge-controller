@@ -59,6 +59,7 @@ const env = cleanEnv(process.env, {
   K8S_MANAGED_BY_LABEL: labelValue(),
   K8S_LABEL_PREFIX: labelPrefix(),
   K8S_JOB_TTL_AFTER_FINISHED_SECONDS: nonNegativeInt(),
+  K8S_JOB_TEMPLATE_PATH: str(),
   ENABLE_DEBUG_ROUTES: bool(),
 });
 
