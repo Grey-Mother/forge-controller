@@ -1,5 +1,5 @@
 {
-  "extends": "@tsconfig/node24/tsconfig.json",
+  "extends": "@tsconfig/node26/tsconfig.json",
   "compilerOptions": {
     "isolatedModules": true, // Ensure that each file can be safely transpiled without relying on other imports,
     "sourceMap": true, // Create source map files for emitted JavaScript files - Allows correct stacktrace to our .ts files,

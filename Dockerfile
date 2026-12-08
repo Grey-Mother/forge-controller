@@ -1,9 +1,9 @@
 # ---------- Builder ----------
-FROM node:24-slim AS builder
+FROM node:26-slim AS builder
 WORKDIR /app
 
-# Install deps using lockfile only (pnpm via corepack; build scripts gated by pnpm-workspace.yaml)
-RUN corepack enable
+# Install deps using lockfile only (pnpm via corepack, which Node 25+ no longer bundles; build scripts gated by pnpm-workspace.yaml)
+RUN npm install -g corepack && corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
@@ -16,7 +16,7 @@ RUN pnpm run build
 RUN pnpm prune --prod
 
 # ---------- Runtime ----------
-FROM node:24-slim AS runtime
+FROM node:26-slim AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production
