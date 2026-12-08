@@ -282,6 +282,7 @@ components:
           example: fac-123-build-2
         image:
           type: string
+          pattern: '^\S+$'
           example: busybox:1.37
         command:
           type: array
@@ -295,14 +296,20 @@ components:
             type: string
         env:
           type: object
+          description: Names match [-._a-zA-Z][-._a-zA-Z0-9]*.
           additionalProperties:
             type: string
         labels:
           type: object
+          description: >-
+            Kubernetes label keys ([prefix/]name) and values. The job-name and controller-uid
+            labels are set by Kubernetes and refused here.
           additionalProperties:
             type: string
+            maxLength: 63
         activeDeadlineSeconds:
           type: integer
+          minimum: 1
 
     CapacityDecision:
       type: object

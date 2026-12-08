@@ -23,7 +23,9 @@ Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). 
 - `GET /v1/k8s/running-count`: the capacity count (managed-by label, not Complete or Failed)
 - `POST /v1/k8s/jobs`: create a worker Job
   (`{ name, image, command?, args?, env?, labels?, activeDeadlineSeconds? }`). Answers
-  `429` with `Retry-After` when `RUNNER_MAX_WORKERS` Jobs are already running.
+  `429` with `Retry-After` when `RUNNER_MAX_WORKERS` Jobs are already running. Label keys and
+  values, env names and the image are checked as Kubernetes would (`400`); if Kubernetes still
+  rejects the Job, the worker Job template is at fault and the answer is a logged `500`.
 - `GET /v1/k8s/capacity`: the capacity decision (`admitted`, `running`, `maxWorkers`, `blockedBy`)
 - `DELETE /v1/k8s/jobs/:name`: delete a Job and its pods
 - `GET /v1/k8s/pods?labelSelector=` · `GET /v1/k8s/pods/:name`
@@ -57,7 +59,7 @@ Kubernetes is the count, so the controller keeps no state.
 most one Job per replica.
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
-are waiting) and `forge_runner_admission_wait_seconds` (histogram).
+are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails) and `forge_runner_admission_wait_seconds` (histogram).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
 
@@ -174,8 +176,8 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_HOST`                         | string | `<host-ip>:9092`                   | Kafka broker. Provided by ArgoCD outside local.                                                          |
 | `KAFKA_ACKS`                         | number | `1`                                | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.                                     |
 | `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`           | Consumer group prefix; CI appends the branch slug.                                                       |
-| `KAFKA_SESSION_TIMEOUT`              | number | `9000`                             | Kafka consumer session timeout (ms).                                                                     |
-| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `3000`                             | Kafka consumer heartbeat interval (ms).                                                                  |
+| `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms). Must exceed `RUNNER_RETRY_INTERVAL_MS` + `FORGE_API_TIMEOUT_MS`.    |
+| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                                  |
 | `K8S_NAMESPACE`                      | string | `forge`                            | Namespace the worker Jobs run in.                                                                        |
 | `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                                     |
 | `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                                  |
@@ -192,6 +194,9 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 
 Notes:
 
+- `RUNNER_RETRY_INTERVAL_MS` + `FORGE_API_TIMEOUT_MS` must be less than `KAFKA_SESSION_TIMEOUT`, or
+  startup fails: a message held by the capacity or ticket check heartbeats once per retry, and a
+  longer gap would get the consumer evicted and the message redelivered.
 - `int` fields reject non-integers (e.g. `PORT=4500.5` fails); `number` fields accept any numeric value.
 - Unknown environment variables are ignored rather than rejected, so `loadEnv.sh` can write extras
   such as `HOST_IP`, `APP_URL`, and `KAFKAJS_NO_PARTITIONER_WARNING` without touching the schema.

@@ -223,8 +223,8 @@ case "$ENV" in
     setv CLUSTER=local
     setv PORT=4500
     setv KAFKA_HOST="$HOST_IP:9092" # Used only for local runs, since KAFKA_HOST is provided at ArgoCD level
-    setv KAFKA_SESSION_TIMEOUT=9000
-    setv KAFKA_IDLE_HEARTBEAT_INTERVAL=3000
+    setv KAFKA_SESSION_TIMEOUT=30000 # As in the cluster: a held message heartbeats once per retry, so this must outlast RUNNER_RETRY_INTERVAL_MS + FORGE_API_TIMEOUT_MS
+    setv KAFKA_IDLE_HEARTBEAT_INTERVAL=10000
     setv SERVER_SHUTDOWN_TIMEOUT=1
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug

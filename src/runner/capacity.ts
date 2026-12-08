@@ -77,7 +77,8 @@ export class CapacityGate {
           return decision;
         }
 
-        const waitingOn: BlockedBy = decision?.blockedBy ?? 'global';
+        // No decision means the count failed: waiting on the Kubernetes API, not on a full cluster.
+        const waitingOn: BlockedBy = decision ? (decision.blockedBy ?? 'global') : 'k8s';
 
         // A count, not a flag: several messages can wait at once (one per partition).
         if (blockedBy !== waitingOn) {

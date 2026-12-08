@@ -1,7 +1,7 @@
 import { BatchV1Api, V1Container, V1EnvVar, V1Job, V1PodSpec } from '@kubernetes/client-node';
 import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
 import { ConflictError } from '../../helpers/errors';
-import { hasStatus } from './k8s.errors';
+import { hasStatus, isInputRejection } from './k8s.errors';
 import HttpStatusCodes from 'http-status-codes';
 
 const WORKER_CONTAINER: string = 'worker';
@@ -126,6 +126,14 @@ export class JobsRepository {
     } catch (err) {
       if (hasStatus(err, HttpStatusCodes.CONFLICT))
         throw new ConflictError(`Job '${job.metadata?.name}' already exists`);
+
+      // The run's own fields are validated before this (createJobSchema), so a rejected Job is
+      // the template's fault: a server error (500, logged), not the caller's 400.
+      if (isInputRejection(err))
+        throw new Error(
+          `Kubernetes rejected worker Job '${job.metadata?.name}'; check the worker Job template`,
+          { cause: err },
+        );
 
       throw err;
     }

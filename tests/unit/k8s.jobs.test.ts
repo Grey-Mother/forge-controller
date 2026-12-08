@@ -250,6 +250,20 @@ describe('JobsRepository', function () {
       await expect(jobs.create(job('a'))).rejects.toBeInstanceOf(ConflictError);
     });
 
+    it.each([400, 422])(
+      'should turn a %i into a server error that names the template',
+      async function (code) {
+        const rejection = apiError(code);
+        api.createNamespacedJob.mockRejectedValue(rejection);
+
+        const err = await jobs.create(job('a')).catch((caught: unknown) => caught);
+
+        expect(err).not.toBeInstanceOf(ApiException);
+        expect(err).toHaveProperty('message', expect.stringContaining('worker Job template'));
+        expect(err).toHaveProperty('cause', rejection);
+      },
+    );
+
     it('should rethrow other errors', async function () {
       api.createNamespacedJob.mockRejectedValue(apiError(403));
 

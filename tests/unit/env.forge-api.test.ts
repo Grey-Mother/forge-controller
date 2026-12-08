@@ -16,7 +16,7 @@ const valid: Record<string, string> = {
   KAFKA_HOST: 'localhost:9092',
   KAFKA_ACKS: '1',
   KAFKA_BASE_GROUP_ID: 'forge-controller-test',
-  KAFKA_SESSION_TIMEOUT: '9000',
+  KAFKA_SESSION_TIMEOUT: '30000',
   KAFKA_IDLE_HEARTBEAT_INTERVAL: '3000',
   K8S_NAMESPACE: 'forge',
   K8S_IN_CLUSTER: 'false',
@@ -65,14 +65,36 @@ describe('env: forge-api settings', function () {
     await expect(
       loadEnv({
         FORGE_API_TIMEOUT_MS: '2147483647',
-        RUNNER_RETRY_INTERVAL_MS: '2147483647',
+        RUNNER_RETRY_INTERVAL_MS: '1',
+        KAFKA_SESSION_TIMEOUT: '3000000000',
         RUNNER_MAX_WORKERS: '0',
       }),
-    ).resolves.toMatchObject({
-      FORGE_API_TIMEOUT_MS: 2147483647,
-      RUNNER_RETRY_INTERVAL_MS: 2147483647,
-      RUNNER_MAX_WORKERS: 0,
-    });
+    ).resolves.toMatchObject({ FORGE_API_TIMEOUT_MS: 2147483647, RUNNER_MAX_WORKERS: 0 });
+  });
+
+  it('should fail fast when a retry plus a forge-api timeout outlasts the Kafka session', async function () {
+    // The local values before this check: a 15 s sleep against a 9 s session.
+    await expect(
+      loadEnv({
+        KAFKA_SESSION_TIMEOUT: '9000',
+        RUNNER_RETRY_INTERVAL_MS: '15000',
+        FORGE_API_TIMEOUT_MS: '5000',
+      }),
+    ).rejects.toThrow('process.exit(1)');
+    await expect(
+      loadEnv({
+        KAFKA_SESSION_TIMEOUT: '20000',
+        RUNNER_RETRY_INTERVAL_MS: '15000',
+        FORGE_API_TIMEOUT_MS: '5000',
+      }),
+    ).rejects.toThrow('process.exit(1)');
+    await expect(
+      loadEnv({
+        KAFKA_SESSION_TIMEOUT: '20001',
+        RUNNER_RETRY_INTERVAL_MS: '15000',
+        FORGE_API_TIMEOUT_MS: '5000',
+      }),
+    ).resolves.toMatchObject({ KAFKA_SESSION_TIMEOUT: 20001 });
   });
 
   it.each([

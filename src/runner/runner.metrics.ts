@@ -8,8 +8,9 @@ const Names = {
   TICKETS_NOT_FOUND: 'forge_runner_tickets_not_found_total',
 } as const;
 
-// global: no room under max_workers. forge_api: the ticket check got no answer.
-export type BlockedBy = 'global' | 'forge_api';
+// global: no room under max_workers. k8s: the running-Job count failed (Kubernetes API).
+// forge_api: the ticket check got no answer.
+export type BlockedBy = 'global' | 'k8s' | 'forge_api';
 
 export const workersRunningGauge: Gauge =
   (register.getSingleMetric(Names.WORKERS_RUNNING) as Gauge) ||

@@ -56,7 +56,15 @@ async function startServer(clients: Client[]): Promise<void> {
     forceShutdownTimeout: env.SERVER_SHUTDOWN_TIMEOUT,
   });
 
-  server.listen(env.PORT);
+  // Wait for the bind: a taken port then fails startup (logged, exit 1) instead of reaching the
+  // uncaughtException handler, which keeps a process with no server alive.
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(env.PORT, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
 
   logger.info(`Server listening on port: ${env.PORT}`);
 }

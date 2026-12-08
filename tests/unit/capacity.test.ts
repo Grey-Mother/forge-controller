@@ -76,6 +76,31 @@ describe('CapacityGate', function () {
       expect(sleep).toHaveBeenCalledTimes(1);
     });
 
+    it('should report a failed count as waiting on k8s, not on the global limit', async function () {
+      const countRunning = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('API down'))
+        .mockResolvedValueOnce(2) // then full
+        .mockResolvedValue(0);
+      const seen: Array<[number, number]> = [];
+      const sleep = vi.fn(async () => {
+        seen.push([
+          await metricValue('forge_runner_waiting', { blocked_by: 'k8s' }),
+          await metricValue('forge_runner_waiting', { blocked_by: 'global' }),
+        ]);
+      });
+      const gate = new CapacityGate({ countRunning }, config, sleep);
+
+      await expect(gate.waitForCapacity()).resolves.toMatchObject({ admitted: true });
+      // [k8s, global] while asleep: first the API outage, then the full cluster.
+      expect(seen).toEqual([
+        [1, 0],
+        [0, 1],
+      ]);
+      expect(await metricValue('forge_runner_waiting', { blocked_by: 'k8s' })).toBe(0);
+      expect(await metricValue('forge_runner_waiting', { blocked_by: 'global' })).toBe(0);
+    });
+
     it('should stop waiting when aborted', async function () {
       const controller = new AbortController();
       const gate = new CapacityGate({ countRunning: async () => 5 }, config, async () => {
