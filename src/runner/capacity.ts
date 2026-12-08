@@ -5,7 +5,7 @@ import {
   workersRunningGauge,
 } from './runner.metrics';
 import { JobsRepository } from '../integrations/k8s/k8s.jobs';
-import { setTimeout as sleep } from 'timers/promises';
+import { defaultSleep, Sleep } from './sleep';
 import { logger } from '../helpers/logger';
 
 export interface CapacityConfig {
@@ -26,12 +26,6 @@ export interface WaitOptions {
   // Runs before every sleep, e.g. to heartbeat Kafka so the held message is not redelivered.
   onWait?: (decision: CapacityDecision) => Promise<void> | void;
 }
-
-type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
-
-const defaultSleep: Sleep = async (ms, signal) => {
-  await sleep(ms, undefined, { signal });
-};
 
 /**
  * The capacity check from the design: a Job is created only when the running worker Jobs are
