@@ -4,7 +4,7 @@ import { isJobRunning, labelKeys } from '../../src/integrations/k8s/k8s.labels';
 import { ConflictError } from '../../src/helpers/errors';
 import { vi } from 'vitest';
 
-const NAMESPACE = 'forge';
+const NAMESPACE = 'grey-mother';
 const MANAGED_BY = 'runner-controller';
 const PREFIX = 'forge.example.com';
 const Labels = labelKeys(PREFIX);

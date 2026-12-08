@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 
 describe('PodsRepository', function () {
   const api = { readNamespacedPod: vi.fn(), listNamespacedPod: vi.fn() };
-  const pods = new PodsRepository(api as unknown as CoreV1Api, 'forge');
+  const pods = new PodsRepository(api as unknown as CoreV1Api, 'grey-mother');
 
   beforeEach(function () {
     vi.resetAllMocks();
@@ -16,7 +16,7 @@ describe('PodsRepository', function () {
     await pods.listForJob('fac-123-build-2');
 
     expect(api.listNamespacedPod).toHaveBeenCalledWith({
-      namespace: 'forge',
+      namespace: 'grey-mother',
       labelSelector: 'batch.kubernetes.io/job-name=fac-123-build-2',
     });
   });
@@ -26,7 +26,7 @@ describe('PodsRepository', function () {
 
     await pods.list();
 
-    expect(api.listNamespacedPod).toHaveBeenCalledWith({ namespace: 'forge' });
+    expect(api.listNamespacedPod).toHaveBeenCalledWith({ namespace: 'grey-mother' });
   });
 
   it('should return undefined for a missing pod', async function () {
