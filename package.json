@@ -11,6 +11,8 @@
     "preinstall": "npx only-allow pnpm",
     "build": "tsc -p .",
     "devstack": "./scripts/devstack.sh",
+    "kind:up": "./scripts/kind.sh up",
+    "kind:down": "./scripts/kind.sh down",
     "start:debug": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "test": "vitest run --project unit",

@@ -105,8 +105,9 @@ containers:
 Locally, `K8S_JOB_TEMPLATE_PATH` points at `local/worker-job-template.yaml`, a local-only copy that
 is not deployed. Keep it close to the cluster's template so local runs behave the same.
 
-Locally, `K8S_IN_CLUSTER=false` uses whatever context `kubectl` is on. Check it before calling the
-debug `POST`/`DELETE` routes.
+Locally, `K8S_IN_CLUSTER=false` and `KUBECONFIG` point at the kind cluster from `pnpm kind:up` (see
+[Local Kubernetes (kind)](#local-kubernetes-kind)), so the debug `POST`/`DELETE` routes never reach
+the cluster `kubectl` happens to be on.
 
 ## Environment variables
 
@@ -135,6 +136,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `3000`                             | Kafka consumer heartbeat interval (ms).                                                   |
 | `K8S_NAMESPACE`                      | string | `forge`                            | Namespace the worker Jobs run in.                                                         |
 | `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                      |
+| `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                   |
 | `K8S_LABEL_PREFIX`                   | string | `forge`                            | Prefix of the worker Job label keys (`<prefix>/managed-by`, `<prefix>/run-id`, ...).      |
 | `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`                | Value of the `<prefix>/managed-by` label on worker Jobs.                                  |
 | `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                             | `ttlSecondsAfterFinished` on worker Jobs.                                                 |
@@ -230,6 +232,33 @@ Notes:
 
 - The compose file lives at `scripts/dependencies/docker-compose.yaml`.
 - If your app don't need some of the services, remove them from `scripts/dependencies/docker-compose.yaml`
+
+### Local Kubernetes (kind)
+
+`scripts/kind.sh` creates a [kind](https://kind.sigs.k8s.io) cluster named `forge` with the
+`K8S_NAMESPACE` namespace and `deploy/rbac.yaml` applied. It runs the same way locally and in CI,
+and creating the cluster again is a no-op.
+
+Prerequisites (macOS): `brew install colima docker docker-compose kind kubectl`, then `colima start`.
+
+```bash
+pnpm kind:up     # create the cluster, namespace and RBAC
+pnpm kind:down   # delete it
+```
+
+The cluster's kubeconfig goes to `local/kind.kubeconfig` (git-ignored), not `~/.kube/config`, so it
+never changes your `kubectl` context. `./loadEnv.sh local` sets `KUBECONFIG` to that file. To use
+`kubectl` against it: `export KUBECONFIG=$PWD/local/kind.kubeconfig`.
+
+### Running locally
+
+```bash
+./loadEnv.sh local   # .env for local
+pnpm devstack        # Kafka
+pnpm kind:up         # Kubernetes
+pnpm start:debug     # the service on :4500
+curl localhost:4500/v1/k8s/capacity
+```
 
 ### Testing:
 

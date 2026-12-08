@@ -225,7 +225,8 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_TIMEOUT=1
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug
-    setv K8S_IN_CLUSTER=false # Uses your kubeconfig's current context
+    setv K8S_IN_CLUSTER=false # Uses KUBECONFIG below
+    setv KUBECONFIG=./local/kind.kubeconfig # The kind cluster from ./scripts/kind.sh, whatever kubectl's current context is
     setv K8S_JOB_TEMPLATE_PATH=./local/worker-job-template.yaml # Local-only template; no ConfigMap mount locally
     setv ENABLE_DEBUG_ROUTES=true
     ;;
