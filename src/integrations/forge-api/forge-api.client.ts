@@ -47,9 +47,9 @@ export class ForgeApiClient {
   async getTicket(key: string, requestId: string, signal?: AbortSignal): Promise<TicketLookup> {
     const log = { ticket: key, requestId };
 
-    // An empty key would read `GET /v1/tickets/`, the list route, and look found.
-    if (!key) {
-      logger.error(log, 'Empty ticket key; treating the ticket as not found');
+    // These keys collapse to `GET /v1/tickets/` (the list route) or `/v1/` and would look found.
+    if (key === '' || key === '.' || key === '..') {
+      logger.error(log, 'Invalid ticket key; treating the ticket as not found');
 
       return 'not_found';
     }
@@ -77,8 +77,10 @@ export class ForgeApiClient {
       signal?.throwIfAborted();
 
       // Timeout, connection refused, DNS: no answer. Never log the AxiosError itself: its config
-      // carries the Authorization header.
-      const { code, message } = err as { code?: string; message?: string };
+      // carries the Authorization header. A deadline hit surfaces as axios's ERR_CANCELED.
+      const { code, message } = deadline.aborted
+        ? { code: 'ETIMEDOUT', message: `no answer within ${this.config.timeoutMs}ms` }
+        : (err as { code?: string; message?: string });
 
       logger.warn({ ...log, code, message }, 'forge-api did not answer the ticket lookup');
 

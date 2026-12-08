@@ -118,7 +118,12 @@ describe('ForgeApiClient.getTicket', function () {
 
     await expect(client({ timeoutMs: 50 }).getTicket('FAC-1', 'r1')).resolves.toBe('unavailable');
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ ticket: 'FAC-1', requestId: 'r1' }),
+      expect.objectContaining({
+        ticket: 'FAC-1',
+        requestId: 'r1',
+        code: 'ETIMEDOUT',
+        message: 'no answer within 50ms',
+      }),
       'forge-api did not answer the ticket lookup',
     );
   });
@@ -192,12 +197,15 @@ describe('ForgeApiClient.getTicket', function () {
     expect(requests[0].headers.authorization).toBe('Bearer file-token');
   });
 
-  it('should treat an empty key as not_found without calling forge-api', async function () {
-    handler = reply(200, []);
+  it.each(['', '.', '..'])(
+    'should treat the key "%s" as not_found without calling forge-api',
+    async function (key) {
+      handler = reply(200, {});
 
-    await expect(client().getTicket('', 'r1')).resolves.toBe('not_found');
-    expect(requests).toHaveLength(0);
-  });
+      await expect(client().getTicket(key, 'r1')).resolves.toBe('not_found');
+      expect(requests).toHaveLength(0);
+    },
+  );
 
   it('should map a 2xx without a JSON object body to unavailable', async function () {
     // e.g. a catch-all page at a wrong base URL.
