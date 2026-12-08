@@ -1,6 +1,9 @@
 import { ForgeApiClient } from '../../src/integrations/forge-api/forge-api.client';
 import http, { IncomingMessage, Server, ServerResponse } from 'http';
 import { AddressInfo } from 'net';
+import { mkdtempSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { vi } from 'vitest';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
@@ -161,5 +164,76 @@ describe('ForgeApiClient.getTicket', function () {
     await rotating.getTicket('FAC-1', 'r1');
     await rotating.getTicket('FAC-1', 'r2');
     expect(requests.map((req) => req.headers.authorization)).toEqual(['Bearer old', 'Bearer new']);
+  });
+  it('should never log the bearer token when forge-api does not answer', async function () {
+    handler = () => {}; // never answers
+
+    await client({ timeoutMs: 50 }).getTicket('FAC-1', 'r1');
+    await client({ baseUrl: 'http://127.0.0.1:1' }).getTicket('FAC-1', 'r1');
+
+    const logged: string = JSON.stringify([
+      ...logger.warn.mock.calls,
+      ...logger.error.mock.calls,
+      ...logger.info.mock.calls,
+    ]);
+
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(logged).not.toContain('sa-token');
+  });
+
+  it('should read and trim the token file by default', async function () {
+    handler = reply(200, {});
+    const tokenPath: string = join(mkdtempSync(join(tmpdir(), 'forge-api-')), 'token');
+
+    writeFileSync(tokenPath, 'file-token\n');
+    const fromFile = new ForgeApiClient({ baseUrl, timeoutMs: 1_000, tokenPath });
+
+    await expect(fromFile.getTicket('FAC-1', 'r1')).resolves.toBe('found');
+    expect(requests[0].headers.authorization).toBe('Bearer file-token');
+  });
+
+  it('should treat an empty key as not_found without calling forge-api', async function () {
+    handler = reply(200, []);
+
+    await expect(client().getTicket('', 'r1')).resolves.toBe('not_found');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('should map a 2xx without a JSON object body to unavailable', async function () {
+    // e.g. a catch-all page at a wrong base URL.
+    handler = (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html>app</html>');
+    };
+
+    await expect(client().getTicket('FAC-1', 'r1')).resolves.toBe('unavailable');
+  });
+
+  it('should map a 404 whose code is not a string to unavailable', async function () {
+    handler = reply(404, { code: 1 });
+
+    await expect(client().getTicket('FAC-1', 'r1')).resolves.toBe('unavailable');
+  });
+
+  it('should map a 400 to unavailable, logged as an error', async function () {
+    handler = reply(400, { code: 'bad_request', description: 'no' });
+
+    await expect(client().getTicket('FAC-1', 'r1')).resolves.toBe('unavailable');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 400, code: 'bad_request' }),
+      'forge-api ticket lookup failed',
+    );
+  });
+
+  it('should reject with the abort reason when the caller cancels a lookup in flight', async function () {
+    const controller = new AbortController();
+
+    handler = () => controller.abort(); // the request arrived; cancel before any answer
+
+    await expect(client().getTicket('FAC-1', 'r1', controller.signal)).rejects.toHaveProperty(
+      'name',
+      'AbortError',
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 });

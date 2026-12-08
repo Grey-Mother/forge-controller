@@ -11,10 +11,10 @@ import { logger } from '../../helpers/logger';
  *   that kubelet rotates, so it is read from its file on every call.
  * - Every route takes `X-Request-Id`. Errors are `{ code, description, more_info }`.
  *
- * Only a 404 that carries that error body counts as "not found". A 404 without it comes from
- * something in front of forge-api (a wrong base URL, an ingress with no route), and treating it as
- * "not found" would drop every message. Everything else that is not 2xx is "unavailable": the
- * design keeps the message for every failure except a missing ticket.
+ * Only a 404 that carries that error body counts as "not found", and only a 2xx with a JSON object
+ * as "found": anything else at that status comes from something in front of forge-api (a wrong
+ * base URL, an ingress with no route), and would otherwise drop or pass every message. Everything
+ * else is "unavailable": the design keeps the message for every failure except a missing ticket.
  */
 export type TicketLookup = 'found' | 'not_found' | 'unavailable';
 
@@ -37,16 +37,23 @@ export class ForgeApiClient {
     private readonly config: ForgeApiConfig,
     private readonly readToken: ReadToken = readTokenFile,
   ) {
-    this.http = axios.create({
-      baseURL: config.baseUrl,
-      timeout: config.timeoutMs,
-      responseType: 'json',
-      validateStatus: () => true,
-    });
+    this.http = axios.create({ baseURL: config.baseUrl, validateStatus: () => true });
   }
 
-  async getTicket(key: string, requestId: string): Promise<TicketLookup> {
+  /**
+   * `signal` cancels a lookup in flight (shutdown, rebalance): the call then rejects with the
+   * signal's reason instead of answering.
+   */
+  async getTicket(key: string, requestId: string, signal?: AbortSignal): Promise<TicketLookup> {
     const log = { ticket: key, requestId };
+
+    // An empty key would read `GET /v1/tickets/`, the list route, and look found.
+    if (!key) {
+      logger.error(log, 'Empty ticket key; treating the ticket as not found');
+
+      return 'not_found';
+    }
+
     let token: string;
 
     try {
@@ -57,32 +64,38 @@ export class ForgeApiClient {
       return 'unavailable';
     }
 
+    // A hard deadline for the whole request; axios's own timeout only watches the socket.
+    const deadline: AbortSignal = AbortSignal.timeout(this.config.timeoutMs);
     let response: AxiosResponse;
 
     try {
       response = await this.http.get(`/v1/tickets/${encodeURIComponent(key)}`, {
         headers: { Authorization: `Bearer ${token}`, [Headers.X_REQUEST_ID]: requestId },
+        signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
       });
     } catch (err) {
-      // Timeout, connection refused, DNS: no answer from forge-api.
-      logger.warn({ err, ...log }, 'forge-api did not answer the ticket lookup');
+      signal?.throwIfAborted();
+
+      // Timeout, connection refused, DNS: no answer. Never log the AxiosError itself: its config
+      // carries the Authorization header.
+      const { code, message } = err as { code?: string; message?: string };
+
+      logger.warn({ ...log, code, message }, 'forge-api did not answer the ticket lookup');
 
       return 'unavailable';
     }
 
-    const { status } = response;
+    const { status, data } = response;
+    const code: string | undefined = errorCode(data);
 
-    if (status >= 200 && status < 300) return 'found';
+    if (status >= 200 && status < 300 && typeof data === 'object' && data !== null) return 'found';
 
-    if (status === 404 && errorCode(response.data) !== undefined) return 'not_found';
+    if (status === 404 && code !== undefined) return 'not_found';
 
-    // A 4xx other than a forge-api 404 (401, 403, 400) will not fix itself: log it louder.
+    // A 4xx (401, 403, 400) will not fix itself: log it louder than a 5xx.
     const level = status >= 500 ? 'warn' : 'error';
 
-    logger[level](
-      { ...log, status, code: errorCode(response.data) },
-      'forge-api ticket lookup failed',
-    );
+    logger[level]({ ...log, status, code }, 'forge-api ticket lookup failed');
 
     return 'unavailable';
   }

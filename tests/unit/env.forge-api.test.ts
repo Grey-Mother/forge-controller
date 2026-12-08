@@ -68,6 +68,7 @@ describe('env: forge-api settings', function () {
     ['FORGE_API_TIMEOUT_MS', '0'],
     ['FORGE_API_TIMEOUT_MS', '2.5'],
     ['FORGE_API_TOKEN_PATH', undefined],
+    ['FORGE_API_TOKEN_PATH', ''],
   ])('should fail fast when %s is %s', async function (key, value) {
     await expect(loadEnv({ [key]: value })).rejects.toThrow('process.exit(1)');
   });

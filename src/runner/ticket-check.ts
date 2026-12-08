@@ -45,7 +45,7 @@ export class TicketCheck {
       for (;;) {
         signal?.throwIfAborted();
 
-        const lookup: TicketLookup = await this.forgeApi.getTicket(ticket, requestId);
+        const lookup = await this.forgeApi.getTicket(ticket, requestId, signal);
 
         if (lookup === 'found') return lookup;
 
@@ -56,10 +56,8 @@ export class TicketCheck {
           return lookup;
         }
 
-        if (!waiting) {
-          waitingGauge.set({ blocked_by: 'forge_api' }, 1);
-          waiting = true;
-        }
+        waitingGauge.set({ blocked_by: 'forge_api' }, 1);
+        waiting = true;
 
         logger.info(
           { ticket, requestId },

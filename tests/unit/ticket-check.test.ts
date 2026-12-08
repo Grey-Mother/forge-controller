@@ -32,7 +32,7 @@ describe('TicketCheck.waitForTicket', function () {
     const check = new TicketCheck({ getTicket }, config, sleep);
 
     await expect(check.waitForTicket(request)).resolves.toBe('found');
-    expect(getTicket).toHaveBeenCalledWith('FAC-123', 'station.requested-0-42');
+    expect(getTicket).toHaveBeenCalledWith('FAC-123', 'station.requested-0-42', undefined);
     expect(sleep).not.toHaveBeenCalled();
   });
 
@@ -77,6 +77,7 @@ describe('TicketCheck.waitForTicket', function () {
 
     await expect(check.waitForTicket(request)).resolves.toBe('not_found');
     expect(getTicket).toHaveBeenCalledTimes(2);
+    expect(await metricValue('forge_runner_waiting', { blocked_by: 'forge_api' })).toBe(0);
   });
 
   it('should stop waiting when aborted, and clear the waiting gauge', async function () {
@@ -85,7 +86,9 @@ describe('TicketCheck.waitForTicket', function () {
       controller.abort();
     });
 
-    await expect(check.waitForTicket(request, { signal: controller.signal })).rejects.toThrow();
+    await expect(
+      check.waitForTicket(request, { signal: controller.signal }),
+    ).rejects.toHaveProperty('name', 'AbortError');
     expect(await metricValue('forge_runner_waiting', { blocked_by: 'forge_api' })).toBe(0);
   });
 
@@ -93,7 +96,9 @@ describe('TicketCheck.waitForTicket', function () {
     const getTicket = vi.fn();
     const check = new TicketCheck({ getTicket }, config);
 
-    await expect(check.waitForTicket(request, { signal: AbortSignal.abort() })).rejects.toThrow();
+    await expect(
+      check.waitForTicket(request, { signal: AbortSignal.abort() }),
+    ).rejects.toHaveProperty('name', 'AbortError');
     expect(getTicket).not.toHaveBeenCalled();
   });
 
