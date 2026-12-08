@@ -4,7 +4,7 @@ import { z } from 'zod';
  * A `station.requested` message: run `station` for `ticket`. `attempt` tells retries of the same
  * station apart. Extra fields are ignored, so producers can add some without breaking the runner.
  */
-export const stationRequestedSchema = z.object({
+const stationRequestedSchema = z.object({
   ticket: z.string().min(1),
   station: z.string().min(1),
   attempt: z.number().int().nonnegative(),
@@ -13,9 +13,9 @@ export const stationRequestedSchema = z.object({
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
 
 // empty: no value (e.g. a tombstone). json: not JSON. schema: JSON, but not a station request.
-export type MalformedReason = 'empty' | 'json' | 'schema';
+type MalformedReason = 'empty' | 'json' | 'schema';
 
-export type StationParseResult =
+type StationParseResult =
   | { success: true; data: StationRequested }
   | { success: false; reason: MalformedReason; detail: string };
 
@@ -26,8 +26,9 @@ export function parseStationRequested(value: Buffer | null): StationParseResult 
 
   try {
     json = JSON.parse(value.toString('utf8'));
-  } catch (err) {
-    return { success: false, reason: 'json', detail: (err as Error).message };
+  } catch {
+    // Not JSON.parse's message: it quotes the payload.
+    return { success: false, reason: 'json', detail: 'value is not valid JSON' };
   }
 
   const result = stationRequestedSchema.safeParse(json);

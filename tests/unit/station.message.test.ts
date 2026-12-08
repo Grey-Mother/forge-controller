@@ -20,9 +20,10 @@ describe('parseStationRequested', function () {
   });
 
   it('should reject a value that is not JSON', function () {
-    expect(parseStationRequested(Buffer.from('{not json'))).toMatchObject({
+    expect(parseStationRequested(Buffer.from('{"ticket": "secret-xyz", oops'))).toEqual({
       success: false,
       reason: 'json',
+      detail: 'value is not valid JSON',
     });
   });
 

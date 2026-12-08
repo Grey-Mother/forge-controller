@@ -18,11 +18,18 @@ export interface FlowContext {
  */
 export type StationFlow = (message: StationRequested, ctx: FlowContext) => Promise<void>;
 
-export type Commit = (topic: string, partition: number, offset: string) => Promise<void>;
+type Commit = EachMessageConsumer['commit'];
 
-export interface StationHandlerConfig {
+interface StationHandlerConfig {
+  // KAFKA_IDLE_HEARTBEAT_INTERVAL: the rate kafkajs sends heartbeats at.
   heartbeatIntervalMs: number;
+  // KAFKA_SESSION_TIMEOUT: with no heartbeat for this long, the broker has evicted this member.
+  sessionTimeoutMs: number;
 }
+
+// kafkajs drops a heartbeat() that comes before heartbeatIntervalMs has passed since the last one
+// came back. Ticking at exactly that interval would skip every other tick, so tick faster.
+const MIN_TICK_MS = 250;
 
 // The errors kafkajs itself treats as "this member no longer owns its partitions".
 const REBALANCE_ERRORS: ReadonlySet<string> = new Set([
@@ -80,43 +87,68 @@ export class StationRequestedHandler {
     const requestId = `${topic}-${partition}-${message.offset}`;
     const lostPartition: AbortController = new AbortController();
     const signal: AbortSignal = AbortSignal.any([this.stopping.signal, lostPartition.signal]);
-    const heartbeat: NodeJS.Timeout = setInterval((): void => {
-      payload.heartbeat().catch((err: unknown): void => {
-        if (isRebalance(err)) {
-          logger.warn({ ...log, ticket, err }, 'Partition revoked mid-flow; stopping the flow');
-          lostPartition.abort(err);
+    const { heartbeatIntervalMs, sessionTimeoutMs } = this.config;
+    let lastBeat: number = Date.now();
+    const heartbeat: NodeJS.Timeout = setInterval(
+      (): void => {
+        payload.heartbeat().then(
+          (): void => {
+            lastBeat = Date.now();
+          },
+          (err: unknown): void => {
+            if (isRebalance(err)) {
+              logger.warn({ ...log, ticket, err }, 'Partition revoked mid-flow; stopping the flow');
+              lostPartition.abort(err);
 
-          return;
-        }
+              return;
+            }
 
-        // kafkajs retries on its own; a single missed heartbeat is not fatal.
-        logger.warn({ ...log, ticket, err }, 'Heartbeat failed while the flow waits');
-      });
-    }, this.config.heartbeatIntervalMs);
+            // Past the session timeout the broker has given the partition to another replica.
+            if (Date.now() - lastBeat >= sessionTimeoutMs) {
+              logger.error(
+                { ...log, ticket, err },
+                'No heartbeat for a whole session; stopping the flow',
+              );
+              lostPartition.abort(err);
+
+              return;
+            }
+
+            // kafkajs retries on its own; a single missed heartbeat is not fatal.
+            logger.warn({ ...log, ticket, err }, 'Heartbeat failed while the flow waits');
+          },
+        );
+      },
+      Math.max(MIN_TICK_MS, Math.floor(heartbeatIntervalMs / 3)),
+    );
 
     try {
       await this.flow(parsed.data, { requestId, signal });
     } catch (err) {
       if (signal.aborted) {
         logger.info({ ...log, ticket }, 'Flow stopped before it finished; offset not committed');
-      } else {
-        logger.error({ ...log, ticket, err }, 'Flow failed; offset not committed');
+
+        // The abort reason itself (a kafkajs rebalance error, or shutdown), not the AbortError a
+        // pending sleep wraps it in: kafkajs rejoins at once only when it sees its own error.
+        throw signal.reason;
       }
+
+      logger.error({ ...log, ticket, err }, 'Flow failed; offset not committed');
 
       throw err;
     } finally {
       clearInterval(heartbeat);
     }
 
+    // kafkajs skips a commit silently once it is stopping; the message is then redelivered.
     await this.commit(topic, partition, message.offset);
-    logger.info({ ...log, ticket, station, attempt }, 'station.requested message committed');
+    logger.info({ ...log, ticket, station, attempt }, 'station.requested offset commit sent');
   }
 }
 
-export interface StationConsumerOptions {
+interface StationConsumerOptions extends StationHandlerConfig {
   topic: string;
   flow: StationFlow;
-  heartbeatIntervalMs: number;
 }
 
 /** Builds the `station.requested` consumer: manual commits, one message at a time. */
@@ -124,12 +156,13 @@ export function createStationConsumer({
   topic,
   flow,
   heartbeatIntervalMs,
+  sessionTimeoutMs,
 }: StationConsumerOptions): { run(): Promise<void> } & Client {
   // The handler commits through the consumer, which is created right after it.
   const handler: StationRequestedHandler = new StationRequestedHandler(
     flow,
     (t, p, o) => consumer.commit(t, p, o),
-    { heartbeatIntervalMs },
+    { heartbeatIntervalMs, sessionTimeoutMs },
   );
   const consumer: EachMessageConsumer = new EachMessageConsumer({
     name: 'station-requested',

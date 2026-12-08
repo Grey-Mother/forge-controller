@@ -83,6 +83,7 @@ async function startServer(clients: Client[]): Promise<void> {
     topic: env.KAFKA_STATION_REQUESTED_TOPIC,
     flow: createStationFlow(ticketCheck),
     heartbeatIntervalMs: env.KAFKA_IDLE_HEARTBEAT_INTERVAL,
+    sessionTimeoutMs: env.KAFKA_SESSION_TIMEOUT,
   });
 
   // Registered before it connects, so a shutdown mid-connect still closes it.

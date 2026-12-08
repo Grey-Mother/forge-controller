@@ -1,4 +1,5 @@
 import { createStationFlow } from '../../src/runner/station.flow';
+import { register } from 'prom-client';
 import { vi } from 'vitest';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
@@ -10,6 +11,12 @@ vi.mock('../../src/helpers/logger', () => ({ logger }));
 
 const message = { ticket: 'FAC-123', station: 'build', attempt: 1 };
 const requestId = 'forge.station.requested-0-42';
+
+async function holding(): Promise<number> {
+  const metric = await register.getSingleMetric('forge_runner_waiting')?.get();
+
+  return metric?.values.find((value) => value.labels.blocked_by === 'job_creation')?.value ?? 0;
+}
 
 beforeEach(function () {
   vi.clearAllMocks();
@@ -37,16 +44,19 @@ describe('createStationFlow', function () {
     const running = flow(message, { requestId, signal: controller.signal }).finally(() => {
       settled = true;
     });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(settled).toBe(false);
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ ticket: 'FAC-123', requestId }),
-      expect.stringContaining('holding the message uncommitted'),
+    await vi.waitFor(() =>
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ ticket: 'FAC-123', requestId }),
+        expect.stringContaining('holding the message uncommitted'),
+      ),
     );
+    expect(settled).toBe(false);
+    expect(await holding()).toBe(1);
 
     const reason = new Error('shutdown');
     controller.abort(reason);
     await expect(running).rejects.toBe(reason);
+    expect(await holding()).toBe(0);
   });
 
   it('should reject at once when the signal fired before the ticket was found', async function () {

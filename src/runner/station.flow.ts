@@ -1,5 +1,6 @@
 import { TicketCheck } from './ticket-check';
 import { StationFlow } from './station.consumer';
+import { waitingGauge } from './runner.metrics';
 import { logger } from '../helpers/logger';
 
 // Settles only when the signal fires, rejecting with its reason.
@@ -21,7 +22,8 @@ function untilAborted(signal: AbortSignal): Promise<never> {
  *
  * A found ticket would go on to the concurrency flow and Job creation (GM-015, GM-016), which do
  * not exist yet. Until they do, the message is held uncommitted, heartbeating, until shutdown or a
- * rebalance, and is redelivered afterwards. Nothing is dropped.
+ * rebalance, and is redelivered afterwards. Nothing is dropped. While it waits it is counted on
+ * forge_runner_waiting{blocked_by="job_creation"}.
  */
 export function createStationFlow(ticketCheck: Pick<TicketCheck, 'waitForTicket'>): StationFlow {
   return async ({ ticket, station, attempt }, { requestId, signal }) => {
@@ -35,6 +37,12 @@ export function createStationFlow(ticketCheck: Pick<TicketCheck, 'waitForTicket'
       'Ticket found, but Job creation is not built yet (GM-016); holding the message uncommitted',
     );
 
-    await untilAborted(signal);
+    waitingGauge.inc({ blocked_by: 'job_creation' });
+
+    try {
+      await untilAborted(signal);
+    } finally {
+      waitingGauge.dec({ blocked_by: 'job_creation' });
+    }
   };
 }

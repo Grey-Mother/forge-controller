@@ -1,6 +1,7 @@
 import { EachMessagePayload, Producer, logLevel, Consumer, Kafka } from 'kafkajs';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
+import { exit } from '../../helpers/utils';
 import os from 'os';
 
 type Processor = (message: EachMessagePayload, producer: Producer) => Promise<void> | void;
@@ -51,12 +52,17 @@ export class EachMessageConsumer {
         fromBeginning: false,
       });
 
-      // A crash after kafkajs gives up retrying stops consumption; never let that pass silently.
+      /*
+        A crash kafkajs will not restart from stops consumption for good while the pod still looks
+        healthy. Exit, so Kubernetes restarts the pod; one it restarts from is only logged.
+       */
       this.consumer.on(this.consumer.events.CRASH, ({ payload }) => {
         logger.error(
           { err: payload.error, restart: payload.restart },
           `'${this.name}' consumer crashed`,
         );
+
+        if (!payload.restart) exit(1);
       });
 
       await this.consumer.run({
