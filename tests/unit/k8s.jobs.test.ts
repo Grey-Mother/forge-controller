@@ -14,6 +14,11 @@ const TEMPLATE: V1Job = {
   metadata: { labels: { team: 'forge' }, annotations: { note: 'from-template' } },
   spec: {
     backoffLimit: 6,
+    parallelism: 4,
+    completions: 4,
+    suspend: true,
+    manualSelector: true,
+    selector: { matchLabels: { team: 'forge' } },
     template: {
       metadata: { labels: { tier: 'worker' } },
       spec: {
@@ -98,7 +103,15 @@ describe('JobsRepository', function () {
     it('should enforce the safety fields whatever the template says', function () {
       const built: V1Job = build();
 
-      expect(built.spec).toMatchObject({ backoffLimit: 0, ttlSecondsAfterFinished: 3600 });
+      expect(built.spec).toMatchObject({
+        backoffLimit: 0,
+        parallelism: 1,
+        completions: 1,
+        suspend: false,
+        ttlSecondsAfterFinished: 3600,
+      });
+      expect(built.spec).not.toHaveProperty('selector');
+      expect(built.spec).not.toHaveProperty('manualSelector');
       expect(built.spec?.template.spec).toMatchObject({
         restartPolicy: 'Never',
         automountServiceAccountToken: false,
@@ -149,6 +162,38 @@ describe('JobsRepository', function () {
         bare.buildWorkerJob({ name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 }).spec
           ?.template.spec?.containers,
       ).toEqual([{ name: 'worker', image: 'busybox' }]);
+    });
+
+    it('should keep a template env var whose name is an Object.prototype key', function () {
+      const proto = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: {
+            template: {
+              spec: {
+                containers: [{ name: 'worker', env: [{ name: 'constructor', value: 'template' }] }],
+              },
+            },
+          },
+        }),
+      );
+
+      expect(
+        proto.buildWorkerJob({
+          name: 'a',
+          image: 'busybox',
+          env: { ADDED: 'run' },
+          ttlSecondsAfterFinished: 60,
+        }).spec?.template.spec?.containers[0].env,
+      ).toEqual([
+        { name: 'constructor', value: 'template' },
+        { name: 'ADDED', value: 'run' },
+      ]);
     });
 
     it('should read the template again for every Job', function () {

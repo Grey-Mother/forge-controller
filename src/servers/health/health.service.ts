@@ -21,6 +21,8 @@ async function runCheck(check: HealthCheck, timeoutMs: number): Promise<boolean>
 }
 
 export class HealthService {
+  // No checks are wired today: /health only says the process answers. Kept for a future dependency
+  // that is cheap to probe; Kubernetes is checked once at startup instead (K8sClient.verifyAccess).
   constructor(
     private readonly checks: Record<string, HealthCheck> = {},
     private readonly timeoutMs: number = DEFAULT_CHECK_TIMEOUT_MS,

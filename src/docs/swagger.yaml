@@ -75,7 +75,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
-  /v1/k8s/jobs/running-count:
+  /v1/k8s/running-count:
     get:
       summary: Count running worker Jobs (managed-by label, not Complete or Failed)
       tags: [K8s]
@@ -285,10 +285,12 @@ components:
           example: busybox:1.37
         command:
           type: array
+          minItems: 1
           items:
             type: string
         args:
           type: array
+          minItems: 1
           items:
             type: string
         env:

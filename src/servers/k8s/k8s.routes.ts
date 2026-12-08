@@ -18,13 +18,13 @@ export function k8sRouter({ jobs, pods, capacity, jobTtlSeconds }: K8sRouterDeps
   const controller: K8sController = new K8sController(jobs, pods, capacity, jobTtlSeconds);
 
   router.get('/jobs', (ctx: Context) => controller.listJobs(ctx));
-  // Before '/jobs/:name', or 'running-count' would be read as a Job name.
-  router.get('/jobs/running-count', (ctx: Context) => controller.countRunningJobs(ctx));
   router.get('/jobs/:name', (ctx: Context) => controller.getJob(ctx));
   router.get('/jobs/:name/pods', (ctx: Context) => controller.listJobPods(ctx));
   router.post('/jobs', (ctx: Context) => controller.createJob(ctx));
   router.delete('/jobs/:name', (ctx: Context) => controller.deleteJob(ctx));
 
+  // Outside '/jobs/', so it cannot clash with a Job named 'running-count'.
+  router.get('/running-count', (ctx: Context) => controller.countRunningJobs(ctx));
   router.get('/capacity', (ctx: Context) => controller.getCapacity(ctx));
 
   router.get('/pods', (ctx: Context) => controller.listPods(ctx));

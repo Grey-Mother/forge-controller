@@ -16,6 +16,8 @@ async function startServer(clients: Client[]): Promise<void> {
 
   K8sClient.init();
   clients.push(K8sClient);
+  // Checked once here only; /health does not call the Kubernetes API.
+  await K8sClient.verifyAccess();
 
   const jobs: JobsRepository = new JobsRepository(
     K8sClient.getBatchApi(),
