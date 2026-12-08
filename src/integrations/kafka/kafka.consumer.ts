@@ -12,22 +12,27 @@ export class EachMessageConsumer {
   private readonly consumer: Consumer;
   private readonly producer: Producer;
   private readonly groupId: string;
+  private readonly autoCommit: boolean;
 
   constructor({
     name,
     topics,
     processor,
     groupId,
+    autoCommit = true,
   }: {
     name: string;
     topics: string[];
     processor: Processor;
     groupId?: string;
+    // false: nothing is committed unless the processor calls commit().
+    autoCommit?: boolean;
   }) {
     this.name = name;
     this.topics = topics;
     this.processor = processor;
     this.groupId = groupId ?? `${env.KAFKA_BASE_GROUP_ID}.${this.name}`;
+    this.autoCommit = autoCommit;
 
     const { consumer, producer } = this.getConsumerProducer();
 
@@ -46,7 +51,18 @@ export class EachMessageConsumer {
         fromBeginning: false,
       });
 
+      // A crash after kafkajs gives up retrying stops consumption; never let that pass silently.
+      this.consumer.on(this.consumer.events.CRASH, ({ payload }) => {
+        logger.error(
+          { err: payload.error, restart: payload.restart },
+          `'${this.name}' consumer crashed`,
+        );
+      });
+
       await this.consumer.run({
+        autoCommit: this.autoCommit,
+        // One message at a time across all partitions.
+        partitionsConsumedConcurrently: 1,
         eachMessage: async (payload: EachMessagePayload) => this.processor(payload, this.producer),
       });
     } catch (err) {
@@ -68,6 +84,13 @@ export class EachMessageConsumer {
 
       await this.producer.disconnect();
     }
+  }
+
+  // Marks the message at `offset` done: Kafka stores the next offset to read.
+  async commit(topic: string, partition: number, offset: string): Promise<void> {
+    await this.consumer.commitOffsets([
+      { topic, partition, offset: (BigInt(offset) + 1n).toString() },
+    ]);
   }
 
   pause(topic: string, partition: number): void {

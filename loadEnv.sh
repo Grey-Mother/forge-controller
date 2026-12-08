@@ -200,6 +200,7 @@ setv SERVER_KEEP_ALIVE_TIMEOUT=60000
 setv HOST_IP="$(get_ip)"
 setv KAFKAJS_NO_PARTITIONER_WARNING=1
 setv KAFKA_BASE_GROUP_ID="$(get_consumer_group_id)"
+setv KAFKA_STATION_REQUESTED_TOPIC=forge.station.requested # Topic the runner consumes; one message asks for one worker Job
 setv EXIT_ON_PROCESS_ERROR=false # true exits on an unhandledRejection or uncaughtException; see src/app.ts
 setv K8S_NAMESPACE=grey-mother # Namespace the worker Jobs run in; the controller's Role is scoped to it
 setv K8S_LABEL_PREFIX=forge # Prefix of the worker Job label keys (<prefix>/managed-by, <prefix>/run-id, ...)

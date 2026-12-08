@@ -1,0 +1,41 @@
+import { z } from 'zod';
+
+/**
+ * A `station.requested` message: run `station` for `ticket`. `attempt` tells retries of the same
+ * station apart. Extra fields are ignored, so producers can add some without breaking the runner.
+ */
+export const stationRequestedSchema = z.object({
+  ticket: z.string().min(1),
+  station: z.string().min(1),
+  attempt: z.number().int().nonnegative(),
+});
+
+export type StationRequested = z.infer<typeof stationRequestedSchema>;
+
+// empty: no value (e.g. a tombstone). json: not JSON. schema: JSON, but not a station request.
+export type MalformedReason = 'empty' | 'json' | 'schema';
+
+export type StationParseResult =
+  | { success: true; data: StationRequested }
+  | { success: false; reason: MalformedReason; detail: string };
+
+export function parseStationRequested(value: Buffer | null): StationParseResult {
+  if (!value?.length) return { success: false, reason: 'empty', detail: 'message has no value' };
+
+  let json: unknown;
+
+  try {
+    json = JSON.parse(value.toString('utf8'));
+  } catch (err) {
+    return { success: false, reason: 'json', detail: (err as Error).message };
+  }
+
+  const result = stationRequestedSchema.safeParse(json);
+
+  if (!result.success) {
+    // Paths and expected types only: zod's messages do not echo the received values.
+    return { success: false, reason: 'schema', detail: z.prettifyError(result.error) };
+  }
+
+  return { success: true, data: result.data };
+}
