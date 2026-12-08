@@ -79,9 +79,10 @@ export class CapacityGate {
 
         const waitingOn: BlockedBy = decision?.blockedBy ?? 'global';
 
+        // A count, not a flag: several messages can wait at once (one per partition).
         if (blockedBy !== waitingOn) {
-          if (blockedBy) waitingGauge.set({ blocked_by: blockedBy }, 0);
-          waitingGauge.set({ blocked_by: waitingOn }, 1);
+          if (blockedBy) waitingGauge.dec({ blocked_by: blockedBy });
+          waitingGauge.inc({ blocked_by: waitingOn });
           blockedBy = waitingOn;
         }
 
@@ -93,7 +94,7 @@ export class CapacityGate {
         await this.sleepFn(this.config.retryIntervalMs, signal);
       }
     } finally {
-      if (blockedBy) waitingGauge.set({ blocked_by: blockedBy }, 0);
+      if (blockedBy) waitingGauge.dec({ blocked_by: blockedBy });
     }
   }
 

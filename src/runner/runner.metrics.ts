@@ -22,7 +22,7 @@ export const waitingGauge: Gauge =
   (register.getSingleMetric(Names.WAITING) as Gauge) ||
   new Gauge({
     name: Names.WAITING,
-    help: '1 while the controller holds a request for lack of room, labelled with the blocking check',
+    help: 'Requests the controller is holding, labelled with the check they wait on',
     labelNames: ['blocked_by'],
   });
 

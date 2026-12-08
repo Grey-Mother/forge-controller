@@ -26,6 +26,8 @@ export interface TicketWaitOptions {
  * - `found`: go on to the next check.
  * - `not_found`: the message ends here. It is logged and counted; the caller commits it and
  *   creates no Job.
+ * - `invalid`: the key cannot name a ticket (empty, `.`, `..`); forge-api is not asked. Dropped
+ *   like `not_found`, but logged as a bad message and not counted as a missing ticket.
  * - No answer: sleep retry_interval and ask again; nothing is committed meanwhile.
  */
 export class TicketCheck {
@@ -49,6 +51,12 @@ export class TicketCheck {
 
         if (lookup === 'found') return lookup;
 
+        if (lookup === 'invalid') {
+          logger.error({ ticket, requestId }, 'Invalid ticket key; dropping the request');
+
+          return lookup;
+        }
+
         if (lookup === 'not_found') {
           ticketsNotFoundCounter.inc();
           logger.warn({ ticket, requestId }, 'Ticket not found in forge-api; dropping the request');
@@ -56,7 +64,8 @@ export class TicketCheck {
           return lookup;
         }
 
-        waitingGauge.set({ blocked_by: 'forge_api' }, 1);
+        // A count, not a flag: several messages can wait at once (one per partition).
+        if (!waiting) waitingGauge.inc({ blocked_by: 'forge_api' });
         waiting = true;
 
         logger.info(
@@ -67,7 +76,7 @@ export class TicketCheck {
         await this.sleepFn(this.config.retryIntervalMs, signal);
       }
     } finally {
-      if (waiting) waitingGauge.set({ blocked_by: 'forge_api' }, 0);
+      if (waiting) waitingGauge.dec({ blocked_by: 'forge_api' });
     }
   }
 }

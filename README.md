@@ -56,8 +56,8 @@ Kubernetes is the count, so the controller keeps no state.
 `max_workers` is a soft limit: replicas do not coordinate, so the count can briefly exceed it by at
 most one Job per replica.
 
-Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (1 while a request
-waits) and `forge_runner_admission_wait_seconds` (histogram).
+Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
+are waiting) and `forge_runner_admission_wait_seconds` (histogram).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
 
@@ -116,13 +116,16 @@ Validation step 2 from the design asks forge-api (greymother-api) whether the ti
 
 - `src/integrations/forge-api/forge-api.client.ts`: `getTicket(key, requestId)` calls
   `GET /v1/tickets/{key}` with `Authorization: Bearer <service-account token>` and `X-Request-Id`,
-  and answers `found` (2xx), `not_found` (a 404 with forge-api's `{ code, ... }` error body) or
-  `unavailable` (everything else: timeout, connection error, 5xx, 401/403, or a 404 that did not come
-  from forge-api). The token is read from `FORGE_API_TOKEN_PATH` on every call, so kubelet's rotation
+  and answers `found` (a 2xx with a JSON object body), `not_found` (a 404 with forge-api's
+  `{ code, ... }` error body), `invalid` (an empty, `.` or `..` key, without calling forge-api) or
+  `unavailable` (everything else: timeout, connection error, 5xx, 401/403, an empty or unreadable
+  token file, a 404 that did not come from forge-api, or a 2xx without a JSON object, such as an
+  ingress's HTML page). The token is read from `FORGE_API_TOKEN_PATH` on every call, so kubelet's rotation
   is picked up.
 - `src/runner/ticket-check.ts`: `TicketCheck.waitForTicket({ ticket, requestId }, { signal, onWait })`
-  resolves `found` (go on to the next check) or `not_found` (logged and counted; the Kafka loop
-  commits the message and creates no Job). While forge-api is unavailable it calls `onWait`, sleeps
+  resolves `found` (go on to the next check), `not_found` (logged and counted; the Kafka loop
+  commits the message and creates no Job) or `invalid` (logged as a bad message, not counted, and
+  dropped the same way). While forge-api is unavailable it calls `onWait`, sleeps
   `RUNNER_RETRY_INTERVAL_MS` and asks again, with nothing committed.
 
 In the cluster the token is a projected service-account token for audience `greymother-api`:
@@ -146,7 +149,7 @@ containers:
 ```
 
 Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_waiting{blocked_by="forge_api"}`
-(1 while a request waits for forge-api to answer).
+(how many requests are waiting for forge-api to answer).
 
 ## Environment variables
 

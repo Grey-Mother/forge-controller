@@ -197,12 +197,30 @@ describe('ForgeApiClient.getTicket', function () {
     expect(requests[0].headers.authorization).toBe('Bearer file-token');
   });
 
+  it.each(['', ' \n'])(
+    'should map a token file holding %j to unavailable without calling forge-api',
+    async function (content) {
+      handler = reply(200, {});
+      const tokenPath: string = join(mkdtempSync(join(tmpdir(), 'forge-api-')), 'token');
+
+      writeFileSync(tokenPath, content);
+      const fromFile = new ForgeApiClient({ baseUrl, timeoutMs: 1_000, tokenPath });
+
+      await expect(fromFile.getTicket('FAC-1', 'r1')).resolves.toBe('unavailable');
+      expect(requests).toHaveLength(0);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ tokenPath }),
+        'forge-api token unreadable',
+      );
+    },
+  );
+
   it.each(['', '.', '..'])(
-    'should treat the key "%s" as not_found without calling forge-api',
+    'should treat the key "%s" as invalid without calling forge-api',
     async function (key) {
       handler = reply(200, {});
 
-      await expect(client().getTicket(key, 'r1')).resolves.toBe('not_found');
+      await expect(client().getTicket(key, 'r1')).resolves.toBe('invalid');
       expect(requests).toHaveLength(0);
     },
   );

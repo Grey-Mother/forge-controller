@@ -86,6 +86,39 @@ describe('CapacityGate', function () {
       expect(await metricValue('forge_runner_waiting', { blocked_by: 'global' })).toBe(0);
     });
 
+    it('should count every request waiting at once on the waiting gauge', async function () {
+      const gauge = () => metricValue('forge_runner_waiting', { blocked_by: 'global' });
+      const wake: Array<() => void> = [];
+      let asleep!: () => void;
+      let nextAsleep = new Promise<void>((resolve) => (asleep = resolve));
+      const sleep = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            wake.push(resolve);
+            asleep();
+          }),
+      );
+      let running = 2; // full until a test step frees a slot
+      const gate = new CapacityGate({ countRunning: async () => running }, config, sleep);
+
+      const first = gate.waitForCapacity();
+      await nextAsleep;
+      nextAsleep = new Promise<void>((resolve) => (asleep = resolve));
+      const second = gate.waitForCapacity();
+      await nextAsleep;
+      expect(await gauge()).toBe(2);
+
+      running = 1;
+      wake[0]();
+      await expect(first).resolves.toMatchObject({ admitted: true });
+      // The other request is still held: the gauge must not drop to 0.
+      expect(await gauge()).toBe(1);
+
+      wake[1]();
+      await expect(second).resolves.toMatchObject({ admitted: true });
+      expect(await gauge()).toBe(0);
+    });
+
     it('should really sleep retry_interval with the default sleep', async function () {
       const countRunning = vi.fn().mockResolvedValueOnce(2).mockResolvedValue(0);
       const gate = new CapacityGate({ countRunning }, { maxWorkers: 2, retryIntervalMs: 50 });

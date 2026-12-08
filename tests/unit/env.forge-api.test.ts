@@ -61,12 +61,31 @@ describe('env: forge-api settings', function () {
     });
   });
 
+  it('should accept the largest timer and a max_workers of 0', async function () {
+    await expect(
+      loadEnv({
+        FORGE_API_TIMEOUT_MS: '2147483647',
+        RUNNER_RETRY_INTERVAL_MS: '2147483647',
+        RUNNER_MAX_WORKERS: '0',
+      }),
+    ).resolves.toMatchObject({
+      FORGE_API_TIMEOUT_MS: 2147483647,
+      RUNNER_RETRY_INTERVAL_MS: 2147483647,
+      RUNNER_MAX_WORKERS: 0,
+    });
+  });
+
   it.each([
     ['FORGE_API_URL', undefined],
     ['FORGE_API_URL', 'not a url'],
     ['FORGE_API_TIMEOUT_MS', undefined],
     ['FORGE_API_TIMEOUT_MS', '0'],
     ['FORGE_API_TIMEOUT_MS', '2.5'],
+    ['FORGE_API_TIMEOUT_MS', '2147483648'],
+    ['RUNNER_RETRY_INTERVAL_MS', '0'],
+    ['RUNNER_RETRY_INTERVAL_MS', '-1'],
+    ['RUNNER_RETRY_INTERVAL_MS', '2147483648'],
+    ['RUNNER_MAX_WORKERS', '-1'],
     ['FORGE_API_TOKEN_PATH', undefined],
     ['FORGE_API_TOKEN_PATH', ''],
   ])('should fail fast when %s is %s', async function (key, value) {

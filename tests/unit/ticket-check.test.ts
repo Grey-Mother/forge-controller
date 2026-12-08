@@ -50,6 +50,62 @@ describe('TicketCheck.waitForTicket', function () {
     expect(sleep).not.toHaveBeenCalled();
   });
 
+  it('should resolve invalid, log it as a bad message and not count it as not found', async function () {
+    const before: number = (await metricValue('forge_runner_tickets_not_found_total')) || 0;
+    const sleep = vi.fn();
+    const check = new TicketCheck({ getTicket: async () => 'invalid' }, config, sleep);
+
+    await expect(check.waitForTicket({ ...request, ticket: '' })).resolves.toBe('invalid');
+    expect((await metricValue('forge_runner_tickets_not_found_total')) || 0).toBe(before);
+    expect(logger.error).toHaveBeenCalledWith(
+      { ticket: '', requestId: 'station.requested-0-42' },
+      'Invalid ticket key; dropping the request',
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('should count every request waiting at once on the waiting gauge', async function () {
+    const gauge = () => metricValue('forge_runner_waiting', { blocked_by: 'forge_api' });
+    let answerFirst!: () => void;
+    let answerSecond!: () => void;
+    const firstAsleep = new Promise<void>((resolve) => {
+      answerFirst = resolve;
+    });
+    const secondAsleep = new Promise<void>((resolve) => {
+      answerSecond = resolve;
+    });
+    const wake: Array<() => void> = [];
+    const sleep = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          wake.push(resolve);
+          (wake.length === 1 ? answerFirst : answerSecond)();
+        }),
+    );
+    const getTicket = vi
+      .fn()
+      .mockResolvedValueOnce('unavailable')
+      .mockResolvedValueOnce('unavailable')
+      .mockResolvedValue('found');
+    const check = new TicketCheck({ getTicket }, config, sleep);
+
+    const first = check.waitForTicket({ ...request, requestId: 'r1' });
+    await firstAsleep;
+    const second = check.waitForTicket({ ...request, requestId: 'r2' });
+    await secondAsleep;
+    expect(await gauge()).toBe(2);
+
+    wake[0]();
+    await expect(first).resolves.toBe('found');
+    // The other request is still held: the gauge must not drop to 0.
+    expect(await gauge()).toBe(1);
+
+    wake[1]();
+    await expect(second).resolves.toBe('found');
+    expect(await gauge()).toBe(0);
+  });
+
   it('should sleep retry_interval and check again while forge-api does not answer', async function () {
     const getTicket = vi
       .fn()

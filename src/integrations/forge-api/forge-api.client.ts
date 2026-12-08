@@ -15,8 +15,9 @@ import { logger } from '../../helpers/logger';
  * as "found": anything else at that status comes from something in front of forge-api (a wrong
  * base URL, an ingress with no route), and would otherwise drop or pass every message. Everything
  * else is "unavailable": the design keeps the message for every failure except a missing ticket.
+ * A key that cannot name a ticket is "invalid", without asking forge-api.
  */
-export type TicketLookup = 'found' | 'not_found' | 'unavailable';
+export type TicketLookup = 'found' | 'not_found' | 'invalid' | 'unavailable';
 
 export interface ForgeApiConfig {
   baseUrl: string;
@@ -26,7 +27,14 @@ export interface ForgeApiConfig {
 
 type ReadToken = (path: string) => Promise<string>;
 
-const readTokenFile: ReadToken = async (path) => (await readFile(path, 'utf8')).trim();
+const readTokenFile: ReadToken = async (path) => {
+  const token: string = (await readFile(path, 'utf8')).trim();
+
+  // Sent as `Bearer ` it would come back as a 401 that blames forge-api, not the file.
+  if (!token) throw new Error('token file is empty');
+
+  return token;
+};
 
 export class ForgeApiClient {
   private readonly http: AxiosInstance;
@@ -48,11 +56,7 @@ export class ForgeApiClient {
     const log = { ticket: key, requestId };
 
     // These keys collapse to `GET /v1/tickets/` (the list route) or `/v1/` and would look found.
-    if (key === '' || key === '.' || key === '..') {
-      logger.error(log, 'Invalid ticket key; treating the ticket as not found');
-
-      return 'not_found';
-    }
+    if (key === '' || key === '.' || key === '..') return 'invalid';
 
     let token: string;
 
