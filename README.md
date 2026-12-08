@@ -138,6 +138,45 @@ Validation step 2 from the design asks forge-api (greymother-api) whether the ti
 Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_waiting{blocked_by="forge_api"}`
 (how many requests are waiting for forge-api to answer).
 
+## Station consumer
+
+`src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. At boot it
+subscribes to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off and
+handles one message at a time. An offset is committed only when the flow says the message is done.
+
+- The message is parsed with `src/runner/station.message.ts`: a JSON object with `run_id` and
+  `ticket_id` (UUIDs), `ticket_key` and `station` (non-empty strings), `attempt` (an integer, 0 or
+  more) and `repositories` (a non-empty array of `owner/repo`). Other fields are ignored. The ticket
+  check looks the ticket up by `ticket_id`; `ticket_key` is logged. Example:
+
+  ```json
+  {
+    "run_id": "3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44",
+    "ticket_id": "9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07",
+    "ticket_key": "GM-42",
+    "station": "build",
+    "attempt": 1,
+    "repositories": ["grey-mother/forge", "grey-mother/agent"]
+  }
+  ```
+
+- Malformed (no value, not JSON, or not that shape): logged, counted in
+  `forge_runner_messages_malformed_total{reason}` and committed. It can never succeed.
+- Valid: handed to the flow. While the flow waits, the consumer heartbeats about every
+  `KAFKA_IDLE_HEARTBEAT_INTERVAL` ms, so the group does not hand the partition to another replica.
+  The offset is committed after the flow resolves.
+- The flow fails, the partition is revoked (a heartbeat reports a rebalance, or heartbeats have
+  failed for a whole `KAFKA_SESSION_TIMEOUT`), or the pod shuts down: nothing is committed, and the
+  message is redelivered.
+- A consumer crash kafkajs will not restart from exits the process, so Kubernetes restarts the pod.
+- Shutdown stops the in-flight flow first, then disconnects.
+
+The flow wired at boot (`src/runner/station.flow.ts`) runs the ticket check so far. A missing or
+invalid ticket is committed with no Job. A found ticket would go on to the concurrency check and Job
+creation (GM-015, GM-016), which are not built yet. Until they are, the message is held uncommitted
+and logged, and counted on `forge_runner_waiting{blocked_by="job_creation"}`. This stops consumption
+on that replica, so do not send real traffic to the topic before GM-016. Nothing is dropped.
+
 ## Environment variables
 
 Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
@@ -163,6 +202,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`           | Consumer group prefix; CI appends the branch slug.                                        |
 | `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms).                                                      |
 | `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                   |
+| `KAFKA_STATION_REQUESTED_TOPIC`      | string | `forge.station.requested`          | Topic the runner consumes; one message asks for one worker Job.                           |
 | `K8S_NAMESPACE`                      | string | `grey-mother`                      | Namespace the worker Jobs run in.                                                         |
 | `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                      |
 | `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                   |
