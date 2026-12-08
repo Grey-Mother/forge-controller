@@ -178,7 +178,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`           | Consumer group prefix; CI appends the branch slug.                                                       |
 | `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms). Must exceed `RUNNER_RETRY_INTERVAL_MS` + `FORGE_API_TIMEOUT_MS`.    |
 | `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                                  |
-| `K8S_NAMESPACE`                      | string | `forge`                            | Namespace the worker Jobs run in.                                                                        |
+| `K8S_NAMESPACE`                      | string | `grey-mother`                      | Namespace the worker Jobs run in.                                                                        |
 | `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                                     |
 | `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                                  |
 | `K8S_LABEL_PREFIX`                   | string | `forge`                            | Prefix of the worker Job label keys (`<prefix>/managed-by`, `<prefix>/run-id`, ...).                     |

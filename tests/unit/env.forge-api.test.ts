@@ -18,7 +18,7 @@ const valid: Record<string, string> = {
   KAFKA_BASE_GROUP_ID: 'forge-controller-test',
   KAFKA_SESSION_TIMEOUT: '30000',
   KAFKA_IDLE_HEARTBEAT_INTERVAL: '3000',
-  K8S_NAMESPACE: 'forge',
+  K8S_NAMESPACE: 'grey-mother',
   K8S_IN_CLUSTER: 'false',
   K8S_MANAGED_BY_LABEL: 'runner-controller',
   K8S_LABEL_PREFIX: 'forge',

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Local Kubernetes for forge-controller: a kind cluster with the `forge` namespace and the
+# Local Kubernetes for forge-controller: a kind cluster with the `grey-mother` namespace and the
 # controller's RBAC (deploy/rbac.yaml). Same script locally and in CI.
 #
 #   ./scripts/kind.sh up     # create the cluster (no-op if it exists), namespace and RBAC
@@ -10,13 +10,13 @@
 # so the service always talks to kind. For kubectl: `export KUBECONFIG=$PWD/local/kind.kubeconfig`.
 #
 # Overrides: KIND_CLUSTER_NAME (default forge), KIND_NODE_IMAGE (default: kind's own),
-# KIND_KUBECONFIG (default local/kind.kubeconfig), K8S_NAMESPACE (default forge).
+# KIND_KUBECONFIG (default local/kind.kubeconfig), K8S_NAMESPACE (default grey-mother).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CLUSTER="${KIND_CLUSTER_NAME:-forge}"
 KUBECONFIG_PATH="${KIND_KUBECONFIG:-$ROOT_DIR/local/kind.kubeconfig}"
-NAMESPACE="${K8S_NAMESPACE:-forge}"
+NAMESPACE="${K8S_NAMESPACE:-grey-mother}"
 
 require() {
   for cmd in "$@"; do
@@ -45,7 +45,7 @@ up() {
 
   export KUBECONFIG="$KUBECONFIG_PATH"
   kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
-  sed "s/namespace: forge$/namespace: $NAMESPACE/" "$ROOT_DIR/deploy/rbac.yaml" | kubectl apply -f -
+  sed "s/namespace: grey-mother$/namespace: $NAMESPACE/" "$ROOT_DIR/deploy/rbac.yaml" | kubectl apply -f -
 
   echo
   echo "✅ kind cluster '$CLUSTER' is ready; namespace '$NAMESPACE'"
