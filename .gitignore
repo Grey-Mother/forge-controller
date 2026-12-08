@@ -23,6 +23,7 @@ npm-cache
 
 # Environment variables
 local/kind.kubeconfig
+local/forge-api.token
 .env
 .env.*
 env.yaml

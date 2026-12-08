@@ -1,4 +1,4 @@
-import { cleanEnv, str, num, bool, makeValidator } from 'envalid';
+import { cleanEnv, str, num, bool, url, makeValidator } from 'envalid';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -35,6 +35,14 @@ const nonNegativeInt = makeValidator<number>((input: string): number => {
   return coerced;
 });
 
+// axios reads a timeout of 0 as "no timeout", so a request timeout must be at least 1ms.
+const positiveInt = makeValidator<number>((input: string): number => {
+  const coerced = Number(input);
+  if (!Number.isInteger(coerced) || coerced < 1)
+    throw new Error(`Expected a positive integer, got "${input}"`);
+  return coerced;
+});
+
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
 // import (envalid prints a report + exits), preserving the original fail-fast contract. All values
@@ -63,6 +71,9 @@ const env = cleanEnv(process.env, {
   ENABLE_DEBUG_ROUTES: bool(),
   RUNNER_MAX_WORKERS: int(),
   RUNNER_RETRY_INTERVAL_MS: int(),
+  FORGE_API_URL: url(),
+  FORGE_API_TIMEOUT_MS: positiveInt(),
+  FORGE_API_TOKEN_PATH: str(),
 });
 
 export { env };

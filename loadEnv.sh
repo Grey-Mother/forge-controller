@@ -207,7 +207,10 @@ setv K8S_MANAGED_BY_LABEL=runner-controller # Value of the <prefix>/managed-by l
 setv K8S_JOB_TTL_AFTER_FINISHED_SECONDS=3600 # Kubernetes deletes a finished Job (and its pod) after this
 setv K8S_JOB_TEMPLATE_PATH=/etc/forge/job-template/job.yaml # Worker Job template, mounted from the forge-worker-job-template ConfigMap
 setv RUNNER_MAX_WORKERS=10 # runner.concurrency.max_workers: a Job is created only while fewer worker Jobs run
-setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep between capacity checks when full
+setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep between capacity checks when full, and between ticket checks when forge-api does not answer
+setv FORGE_API_URL=http://greymother-api # forge-api (greymother-api) base URL; the ticket check calls GET /v1/tickets/{key}
+setv FORGE_API_TIMEOUT_MS=5000 # forge-api request timeout; a timeout counts as no answer and is retried
+setv FORGE_API_TOKEN_PATH=/var/run/secrets/greymother/token # Projected service-account token, audience greymother-api
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
 
 # Env-specific blocks (only what differs)
@@ -228,6 +231,8 @@ case "$ENV" in
     setv K8S_IN_CLUSTER=false # Uses KUBECONFIG below
     setv KUBECONFIG=./local/kind.kubeconfig # The kind cluster from ./scripts/kind.sh, whatever kubectl's current context is
     setv K8S_JOB_TEMPLATE_PATH=./local/worker-job-template.yaml # Local-only template; no ConfigMap mount locally
+    setv FORGE_API_URL="http://$HOST_IP:4600" # A greymother-api running locally
+    setv FORGE_API_TOKEN_PATH=./local/forge-api.token # Local-only; any token your local greymother-api accepts
     setv ENABLE_DEBUG_ROUTES=true
     ;;
 
