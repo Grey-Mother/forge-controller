@@ -201,6 +201,11 @@ setv HOST_IP="$(get_ip)"
 setv KAFKAJS_NO_PARTITIONER_WARNING=1
 setv KAFKA_BASE_GROUP_ID="$(get_consumer_group_id)"
 setv EXIT_ON_PROCESS_ERROR=false # true exits on an unhandledRejection or uncaughtException; see src/app.ts
+setv K8S_NAMESPACE=grey-mother # Namespace the worker Jobs run in; the controller's Role is scoped to it
+setv K8S_LABEL_PREFIX=forge # Prefix of the worker Job label keys (<prefix>/managed-by, <prefix>/run-id, ...)
+setv K8S_MANAGED_BY_LABEL=runner-controller # Value of the <prefix>/managed-by label on worker Jobs
+setv K8S_JOB_TTL_AFTER_FINISHED_SECONDS=3600 # Kubernetes deletes a finished Job (and its pod) after this
+setv K8S_JOB_TEMPLATE_PATH=/etc/forge/job-template/job.yaml # Worker Job template, mounted from the forge-worker-job-template ConfigMap
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
 
 # Env-specific blocks (only what differs)
@@ -218,6 +223,9 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_TIMEOUT=1
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug
+    setv K8S_IN_CLUSTER=false # Uses your kubeconfig's current context
+    setv K8S_JOB_TEMPLATE_PATH=./local/worker-job-template.yaml # Local-only template; no ConfigMap mount locally
+    setv ENABLE_DEBUG_ROUTES=true
     ;;
 
   staging)
@@ -232,6 +240,8 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_TIMEOUT=30000
     setv SERVER_SHUTDOWN_DELAY=5000
     setv LOG_LEVEL=info
+    setv K8S_IN_CLUSTER=true
+    setv ENABLE_DEBUG_ROUTES=true
     ;;
 
   production)
@@ -246,6 +256,8 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_TIMEOUT=30000
     setv SERVER_SHUTDOWN_DELAY=5000
     setv LOG_LEVEL=info
+    setv K8S_IN_CLUSTER=true
+    setv ENABLE_DEBUG_ROUTES=false
     ;;
 
   *)
