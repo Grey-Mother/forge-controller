@@ -234,8 +234,8 @@ Important:
 
 Prerequisites:
 
-- Node.js 22+ recommended
-- pnpm (this repo uses pnpm as its package manager). With Node 22 the simplest way is Corepack, which ships with Node: `corepack enable` — it picks up the pinned version from `package.json` (`packageManager`). Alternatively install it globally: `npm install -g pnpm`.
+- Node.js 26+ (see `.nvmrc`)
+- pnpm (this repo uses pnpm as its package manager). With Node 26 the simplest way is Corepack, which no longer ships with Node: `npm install -g corepack && corepack enable` — it picks up the pinned version from `package.json` (`packageManager`). Alternatively install it globally: `npm install -g pnpm`.
 
 Install:
 

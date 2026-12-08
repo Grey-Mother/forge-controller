@@ -1,0 +1,44 @@
+name: 📦 release:tag
+run-name: Releasing a new tag for '${{ github.event.repository.name }}:${{ github.ref_name }}'
+
+on: [workflow_dispatch]
+
+permissions:
+  contents: write
+  packages: write
+  # semantic-release comments on the PRs and issues included in the release
+  issues: write
+  pull-requests: write
+
+jobs:
+  release-tag:
+    name: release:tag
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # semantic-release reads the commits since the last tag
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Check the main image exists
+        run: docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY,,}/main:main" > /dev/null
+      # Picks the next version from the conventional commits since the last tag (fix → patch,
+      # feat → minor, breaking → major), then creates the git tag and the GitHub release.
+      - name: Semantic release
+        id: semantic
+        uses: cycjimmy/semantic-release-action@v8
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fail when there is nothing to release
+        if: steps.semantic.outputs.new_release_published != 'true'
+        run: |
+          echo "::error::No feat/fix/breaking commit since the last tag, so there is nothing to release."
+          exit 1
+      # Same as the reusable release flow: the release image is the current main image, retagged.
+      - name: Retag main image as the release
+        env:
+          GIT_TAG: ${{ steps.semantic.outputs.new_release_git_tag }}
+        run: |
+          REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx imagetools create -t "$REPO/tags:$GIT_TAG" "$REPO/main:main"

@@ -1,0 +1,42 @@
+name: 🗑️ delete:branch
+run-name: Post-deletion resource cleanup for branch '${{ github.event.repository.name }}:${{ github.event.ref }}'
+
+# Fires for every deleted branch, including the automatic deletion after a PR is merged.
+on: [delete]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  delete-branch:
+    name: delete:branch
+    if: github.event.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Resolve package and tag
+        id: image
+        env:
+          BRANCH_NAME: ${{ github.event.ref }}
+        run: |
+          TAG=$(sh .github/scripts/slug.sh "$BRANCH_NAME") # same script as the build job in branches.yaml
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          echo "package=${REPO_NAME,,}/branches" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Delete the branch image
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          package: ${{ steps.image.outputs.package }}
+          delete-tags: ${{ steps.image.outputs.tag }}
+      # Leftovers of earlier pushes. The age limit keeps the digests of a build that is still
+      # running on another branch (pushed, not merged into a tag yet) out of reach.
+      - name: Delete old untagged images
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          package: ${{ steps.image.outputs.package }}
+          delete-untagged: true
+          older-than: 1 hour
