@@ -1,13 +1,15 @@
-import { Gauge, Histogram, register } from 'prom-client';
+import { Counter, Gauge, Histogram, register } from 'prom-client';
 
 // Metric names from the design's "Configuration and metrics" table.
 const Names = {
   WORKERS_RUNNING: 'forge_runner_workers_running',
   WAITING: 'forge_runner_waiting',
   ADMISSION_WAIT_SECONDS: 'forge_runner_admission_wait_seconds',
+  TICKETS_NOT_FOUND: 'forge_runner_tickets_not_found_total',
 } as const;
 
-export type BlockedBy = 'global';
+// global: no room under max_workers. forge_api: the ticket check got no answer.
+export type BlockedBy = 'global' | 'forge_api';
 
 export const workersRunningGauge: Gauge =
   (register.getSingleMetric(Names.WORKERS_RUNNING) as Gauge) ||
@@ -30,4 +32,11 @@ export const admissionWaitHistogram: Histogram =
     name: Names.ADMISSION_WAIT_SECONDS,
     help: 'Time a request waited for capacity before it was admitted',
     buckets: [0, 1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600],
+  });
+
+export const ticketsNotFoundCounter: Counter =
+  (register.getSingleMetric(Names.TICKETS_NOT_FOUND) as Counter) ||
+  new Counter({
+    name: Names.TICKETS_NOT_FOUND,
+    help: 'Requests dropped because forge-api has no such ticket',
   });
