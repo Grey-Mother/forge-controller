@@ -1,9 +1,9 @@
 # ---------- Builder ----------
-FROM 058264306858.dkr.ecr.us-east-1.amazonaws.com/platform/base:base-node24 AS builder
+FROM node:26-slim AS builder
 WORKDIR /app
 
-# Install deps using lockfile only (pnpm via corepack; build scripts gated by pnpm-workspace.yaml)
-RUN corepack enable
+# Install deps using lockfile only (pnpm via corepack, which Node 25+ no longer bundles; build scripts gated by pnpm-workspace.yaml)
+RUN npm install -g corepack && corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
@@ -16,7 +16,7 @@ RUN pnpm run build
 RUN pnpm prune --prod
 
 # ---------- Runtime ----------
-FROM 058264306858.dkr.ecr.us-east-1.amazonaws.com/platform/base:base-node24 AS runtime
+FROM node:26-slim AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -26,7 +26,7 @@ COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/package*.json ./
 COPY --from=builder --chown=node:node /app/src/docs/swagger.yaml ./dist/docs/swagger.yaml
 
-# Switch to non-root user provided by the base image
+# Switch to the non-root user that ships with the official node image
 USER node
 
 ENTRYPOINT ["node", "dist/index.js"]
