@@ -1,0 +1,38 @@
+# Kubernetes access for forge-controller, per the design's Access table.
+# Everything is scoped to one namespace; there is no cluster-wide role.
+# Keep `namespace` in step with K8S_NAMESPACE (loadEnv.sh).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forge-controller
+  namespace: grey-mother
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forge-controller
+  namespace: grey-mother
+rules:
+  - apiGroups: ['batch']
+    resources: ['jobs']
+    verbs: ['create', 'get', 'list', 'watch', 'delete']
+  - apiGroups: ['']
+    resources: ['pods']
+    verbs: ['get', 'list', 'watch']
+  - apiGroups: ['']
+    resources: ['events']
+    verbs: ['create', 'list', 'watch']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forge-controller
+  namespace: grey-mother
+subjects:
+  - kind: ServiceAccount
+    name: forge-controller
+    namespace: grey-mother
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forge-controller

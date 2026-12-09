@@ -11,6 +11,8 @@
     "preinstall": "npx only-allow pnpm",
     "build": "tsc -p .",
     "devstack": "./scripts/devstack.sh",
+    "kind:up": "./scripts/kind.sh up",
+    "kind:down": "./scripts/kind.sh down",
     "start:debug": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "test": "vitest run --project unit",
@@ -26,6 +28,7 @@
   },
   "dependencies": {
     "@koa/router": "^15.7.0",
+    "@kubernetes/client-node": "^2.0.2",
     "axios": "^1.19.0",
     "axios-retry": "^4.5.0",
     "dotenv": "^17.4.2",

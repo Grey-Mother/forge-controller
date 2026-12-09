@@ -1,0 +1,30 @@
+# Local runs only: `./loadEnv.sh local` points K8S_JOB_TEMPLATE_PATH here. In the cluster the
+# template is the `job.yaml` key of the `forge-worker-job-template` ConfigMap, kept with the
+# controller's deployment manifests, not in this repo; this file is not deployed.
+# Read for every Job, so an edit applies to the next local run without a restart.
+#
+# The controller always sets, whatever is written here:
+#   metadata.name, metadata.namespace, the <prefix>/managed-by label (Job and pod),
+#   spec.parallelism: 1, spec.completions: 1, spec.suspend: false (one pod per Job, never parked),
+#   spec.selector and spec.manualSelector removed (Kubernetes generates the selector),
+#   spec.backoffLimit: 0, spec.ttlSecondsAfterFinished (K8S_JOB_TTL_AFTER_FINISHED_SECONDS),
+#   spec.template.spec.restartPolicy: Never, spec.template.spec.automountServiceAccountToken: false,
+#   and the `worker` container's image, command, args (when the run gives them) and env (merged,
+#   the run's value wins for the same name). A missing `worker` container is added.
+# Everything else (resources, nodeSelector, tolerations, volumes, sidecars, ...) comes from here.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels: {}
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          image: placeholder # Replaced by the run's image.
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
