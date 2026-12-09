@@ -210,7 +210,6 @@ setv RUNNER_MAX_WORKERS=10 # runner.concurrency.max_workers: a Job is created on
 setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep between capacity checks when full, and between ticket checks when forge-api does not answer
 setv FORGE_API_URL=http://greymother-api # forge-api (greymother-api) base URL; the ticket check calls GET /v1/tickets/{id}
 setv FORGE_API_TIMEOUT_MS=5000 # forge-api request timeout; a timeout counts as no answer and is retried
-setv FORGE_API_TOKEN_PATH=/var/run/secrets/greymother/token # Projected service-account token, audience greymother-api
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
 
 # Env-specific blocks (only what differs)
@@ -232,7 +231,6 @@ case "$ENV" in
     setv KUBECONFIG=./local/kind.kubeconfig # The kind cluster from ./scripts/kind.sh, whatever kubectl's current context is
     setv K8S_JOB_TEMPLATE_PATH=./local/worker-job-template.yaml # Local-only template; no ConfigMap mount locally
     setv FORGE_API_URL="http://$HOST_IP:4600" # A greymother-api running locally
-    setv FORGE_API_TOKEN_PATH=./local/forge-api.token # Local-only; any token your local greymother-api accepts
     setv ENABLE_DEBUG_ROUTES=true
     ;;
 

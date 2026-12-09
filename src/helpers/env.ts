@@ -45,12 +45,6 @@ const timerMs = makeValidator<number>((input: string): number => {
   return coerced;
 });
 
-// envalid's str() accepts ""; a file path must not be empty.
-const nonEmptyStr = makeValidator<string>((input: string): string => {
-  if (!input) throw new Error('Expected a non-empty string');
-  return input;
-});
-
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
 // import (envalid prints a report + exits), preserving the original fail-fast contract. All values
@@ -81,7 +75,6 @@ const env = cleanEnv(process.env, {
   RUNNER_RETRY_INTERVAL_MS: timerMs(),
   FORGE_API_URL: url(),
   FORGE_API_TIMEOUT_MS: timerMs(),
-  FORGE_API_TOKEN_PATH: nonEmptyStr(),
 });
 
 export { env };

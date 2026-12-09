@@ -1,9 +1,6 @@
 import { ForgeApiClient } from '../../src/integrations/forge-api/forge-api.client';
 import http, { IncomingMessage, Server, ServerResponse } from 'http';
 import { AddressInfo } from 'net';
-import { mkdtempSync, writeFileSync } from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
 import { vi } from 'vitest';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
@@ -31,10 +28,7 @@ function reply(status: number, body?: unknown): Handler {
 }
 
 function client(overrides: { baseUrl?: string; timeoutMs?: number } = {}): ForgeApiClient {
-  return new ForgeApiClient(
-    { baseUrl, timeoutMs: 1_000, tokenPath: '/var/run/token', ...overrides },
-    async () => 'sa-token',
-  );
+  return new ForgeApiClient({ baseUrl, timeoutMs: 1_000, ...overrides });
 }
 
 beforeAll(async function () {
@@ -57,14 +51,14 @@ beforeEach(function () {
 });
 
 describe('ForgeApiClient.getTicket', function () {
-  it('should GET /v1/tickets/{id} with the bearer token and X-Request-Id', async function () {
+  it('should GET /v1/tickets/{id} with X-Request-Id and no Authorization', async function () {
     handler = reply(200, { id: ID, key: 'GM-123' });
 
     await expect(client().getTicket(ID, 'station.requested-0-42')).resolves.toBe('found');
     expect(requests).toHaveLength(1);
     expect(requests[0].method).toBe('GET');
     expect(requests[0].url).toBe(`/v1/tickets/${ID}`);
-    expect(requests[0].headers.authorization).toBe('Bearer sa-token');
+    expect(requests[0].headers.authorization).toBeUndefined();
     expect(requests[0].headers['x-request-id']).toBe('station.requested-0-42');
   });
 
@@ -155,79 +149,15 @@ describe('ForgeApiClient.getTicket', function () {
     );
   });
 
-  it('should map an unreadable token to unavailable without calling forge-api', async function () {
-    handler = reply(200, {});
-    const noToken = new ForgeApiClient(
-      { baseUrl, timeoutMs: 1_000, tokenPath: '/missing/token' },
-      async () => {
-        throw new Error('ENOENT');
-      },
-    );
-
-    await expect(noToken.getTicket(ID, 'r1')).resolves.toBe('unavailable');
-    expect(requests).toHaveLength(0);
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ tokenPath: '/missing/token' }),
-      'forge-api token unreadable',
-    );
-  });
-
-  it('should read the token for every call, so a rotated token is picked up', async function () {
-    handler = reply(200, {});
-    const readToken = vi.fn().mockResolvedValueOnce('old').mockResolvedValueOnce('new');
-    const rotating = new ForgeApiClient(
-      { baseUrl, timeoutMs: 1_000, tokenPath: '/var/run/token' },
-      readToken,
-    );
-
-    await rotating.getTicket(ID, 'r1');
-    await rotating.getTicket(ID, 'r2');
-    expect(requests.map((req) => req.headers.authorization)).toEqual(['Bearer old', 'Bearer new']);
-  });
-  it('should never log the bearer token when forge-api does not answer', async function () {
+  it('should never log the request config when forge-api does not answer', async function () {
     handler = () => {}; // never answers
 
     await client({ timeoutMs: 50 }).getTicket(ID, 'r1');
     await client({ baseUrl: 'http://127.0.0.1:1' }).getTicket(ID, 'r1');
 
-    const logged: string = JSON.stringify([
-      ...logger.warn.mock.calls,
-      ...logger.error.mock.calls,
-      ...logger.info.mock.calls,
-    ]);
-
     expect(logger.warn).toHaveBeenCalledTimes(2);
-    expect(logged).not.toContain('sa-token');
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('headers');
   });
-
-  it('should read and trim the token file by default', async function () {
-    handler = reply(200, {});
-    const tokenPath: string = join(mkdtempSync(join(tmpdir(), 'forge-api-')), 'token');
-
-    writeFileSync(tokenPath, 'file-token\n');
-    const fromFile = new ForgeApiClient({ baseUrl, timeoutMs: 1_000, tokenPath });
-
-    await expect(fromFile.getTicket(ID, 'r1')).resolves.toBe('found');
-    expect(requests[0].headers.authorization).toBe('Bearer file-token');
-  });
-
-  it.each(['', ' \n'])(
-    'should map a token file holding %j to unavailable without calling forge-api',
-    async function (content) {
-      handler = reply(200, {});
-      const tokenPath: string = join(mkdtempSync(join(tmpdir(), 'forge-api-')), 'token');
-
-      writeFileSync(tokenPath, content);
-      const fromFile = new ForgeApiClient({ baseUrl, timeoutMs: 1_000, tokenPath });
-
-      await expect(fromFile.getTicket(ID, 'r1')).resolves.toBe('unavailable');
-      expect(requests).toHaveLength(0);
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ tokenPath }),
-        'forge-api token unreadable',
-      );
-    },
-  );
 
   it.each(['', '.', '..', 'GM-123', '../admin?x=1', `${ID}/x`, ` ${ID}`])(
     'should treat the id %j as invalid without calling forge-api',

@@ -121,40 +121,18 @@ Validation step 2 from the design asks forge-api (greymother-api) whether the ti
 `station.requested` message names exists.
 
 - `src/integrations/forge-api/forge-api.client.ts`: `getTicket(id, requestId)` calls forge-api's
-  `getTicketById`, `GET /v1/tickets/{id}` (a UUID), with `X-Request-Id` and
-  `Authorization: Bearer <service-account token>`. It answers `found` (a 2xx with a JSON object
-  body), `not_found` (a 404 whose `{ description }` is forge-api's `Ticket '<id>' does not exist`),
-  `invalid` (an id that is not a UUID, without calling forge-api) or `unavailable` (everything else:
-  timeout, connection error, 5xx, 400/401/403, an empty or unreadable token file, any other 404, such
-  as forge-api's unknown-route 404 or an ingress's page, or a 2xx without a JSON object). The token
-  is read from `FORGE_API_TOKEN_PATH` on every call, so kubelet's rotation is picked up. forge-api's
-  spec declares no auth yet; the token is sent for when it does.
+  `getTicketById`, `GET /v1/tickets/{id}` (a UUID), with `X-Request-Id` and no auth. It answers
+  `found` (a 2xx with a JSON object body), `not_found` (a 404 whose `{ description }` is
+  forge-api's `Ticket '<id>' does not exist`), `invalid` (an id that is not a UUID, without calling
+  forge-api) or `unavailable` (everything else: timeout, connection error, 5xx, any other 4xx, any
+  other 404, such as forge-api's unknown-route 404 or an ingress's page, or a 2xx without a JSON
+  object).
 - `src/runner/ticket-check.ts`: `TicketCheck.waitForTicket({ ticketId, requestId }, { signal, heartbeat, heartbeatIntervalMs })`
   resolves `found` (go on to the next check), `not_found` (logged and counted; the Kafka loop
   commits the message and creates no Job) or `invalid` (logged as a bad message, not counted, and
   dropped the same way). While forge-api is unavailable it sleeps `RUNNER_RETRY_INTERVAL_MS` and
   asks again, with nothing committed. `heartbeat` runs on its own timer for the whole check, as in
   `waitForCapacity`.
-
-In the cluster the token is a projected service-account token for audience `greymother-api`:
-
-```yaml
-# In the controller's Deployment
-volumes:
-  - name: greymother-token
-    projected:
-      sources:
-        - serviceAccountToken:
-            audience: greymother-api
-            expirationSeconds: 3600
-            path: token
-containers:
-  - name: forge-controller
-    volumeMounts:
-      - name: greymother-token
-        mountPath: /var/run/secrets/greymother
-        readOnly: true
-```
 
 Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_waiting{blocked_by="forge_api"}`
 (how many requests are waiting for forge-api to answer).
@@ -168,35 +146,34 @@ object is inferred directly from the validators, so there is no separate interfa
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
 
-| Variable                             | Type   | Local                              | Description                                                                                              |
-| ------------------------------------ | ------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `CLUSTER`                            | string | `local`                            | Deployment environment. One of: `local`, `staging`, `production`.                                        |
-| `APP_NAME`                           | string | `forge-controller`                 | Logical service name, used in logs/metrics.                                                              |
-| `LOG_LEVEL`                          | string | `debug`                            | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                  |
-| `PORT`                               | int    | `4500`                             | HTTP server port (`3000` in staging/production).                                                         |
-| `HTTP_TIMEOUT`                       | number | `30000`                            | Default HTTP timeout for outbound requests (ms).                                                         |
-| `SERVER_KEEP_ALIVE_TIMEOUT`          | int    | `60000`                            | Node server keep-alive timeout (ms).                                                                     |
-| `SERVER_SHUTDOWN_TIMEOUT`            | int    | `1`                                | Max time to wait for graceful shutdown (ms).                                                             |
-| `SERVER_SHUTDOWN_DELAY`              | int    | `1`                                | Delay before starting graceful shutdown (ms).                                                            |
-| `EXIT_ON_PROCESS_ERROR`              | bool   | `false`                            | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                   |
-| `KAFKA_HOST`                         | string | `<host-ip>:9092`                   | Kafka broker. Provided by ArgoCD outside local.                                                          |
-| `KAFKA_ACKS`                         | number | `1`                                | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.                                     |
-| `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`           | Consumer group prefix; CI appends the branch slug.                                                       |
-| `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms).                                                                     |
-| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                                  |
-| `K8S_NAMESPACE`                      | string | `grey-mother`                      | Namespace the worker Jobs run in.                                                                        |
-| `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                                     |
-| `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                                  |
-| `K8S_LABEL_PREFIX`                   | string | `forge`                            | Prefix of the worker Job label keys (`<prefix>/managed-by`, `<prefix>/run-id`, ...).                     |
-| `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`                | Value of the `<prefix>/managed-by` label on worker Jobs.                                                 |
-| `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                             | `ttlSecondsAfterFinished` on worker Jobs.                                                                |
-| `K8S_JOB_TEMPLATE_PATH`              | string | `./local/worker-job-template.yaml` | Worker Job template; `/etc/forge/job-template/job.yaml` (ConfigMap mount) in the cluster.                |
-| `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                                |
-| `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                                 |
-| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full or forge-api is down.                |
-| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; `http://greymother-api` in the cluster.                             |
-| `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                               |
-| `FORGE_API_TOKEN_PATH`               | string | `./local/forge-api.token`          | Service-account token for audience `greymother-api`; `/var/run/secrets/greymother/token` in the cluster. |
+| Variable                             | Type   | Local                              | Description                                                                               |
+| ------------------------------------ | ------ | ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| `CLUSTER`                            | string | `local`                            | Deployment environment. One of: `local`, `staging`, `production`.                         |
+| `APP_NAME`                           | string | `forge-controller`                 | Logical service name, used in logs/metrics.                                               |
+| `LOG_LEVEL`                          | string | `debug`                            | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                   |
+| `PORT`                               | int    | `4500`                             | HTTP server port (`3000` in staging/production).                                          |
+| `HTTP_TIMEOUT`                       | number | `30000`                            | Default HTTP timeout for outbound requests (ms).                                          |
+| `SERVER_KEEP_ALIVE_TIMEOUT`          | int    | `60000`                            | Node server keep-alive timeout (ms).                                                      |
+| `SERVER_SHUTDOWN_TIMEOUT`            | int    | `1`                                | Max time to wait for graceful shutdown (ms).                                              |
+| `SERVER_SHUTDOWN_DELAY`              | int    | `1`                                | Delay before starting graceful shutdown (ms).                                             |
+| `EXIT_ON_PROCESS_ERROR`              | bool   | `false`                            | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                    |
+| `KAFKA_HOST`                         | string | `<host-ip>:9092`                   | Kafka broker. Provided by ArgoCD outside local.                                           |
+| `KAFKA_ACKS`                         | number | `1`                                | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.                      |
+| `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`           | Consumer group prefix; CI appends the branch slug.                                        |
+| `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms).                                                      |
+| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                   |
+| `K8S_NAMESPACE`                      | string | `grey-mother`                      | Namespace the worker Jobs run in.                                                         |
+| `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                      |
+| `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                   |
+| `K8S_LABEL_PREFIX`                   | string | `forge`                            | Prefix of the worker Job label keys (`<prefix>/managed-by`, `<prefix>/run-id`, ...).      |
+| `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`                | Value of the `<prefix>/managed-by` label on worker Jobs.                                  |
+| `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                             | `ttlSecondsAfterFinished` on worker Jobs.                                                 |
+| `K8S_JOB_TEMPLATE_PATH`              | string | `./local/worker-job-template.yaml` | Worker Job template; `/etc/forge/job-template/job.yaml` (ConfigMap mount) in the cluster. |
+| `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
+| `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
+| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full or forge-api is down. |
+| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; `http://greymother-api` in the cluster.              |
+| `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                |
 
 Notes:
 

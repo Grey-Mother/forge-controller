@@ -29,7 +29,6 @@ const valid: Record<string, string> = {
   RUNNER_RETRY_INTERVAL_MS: '15000',
   FORGE_API_URL: 'http://greymother-api',
   FORGE_API_TIMEOUT_MS: '5000',
-  FORGE_API_TOKEN_PATH: '/var/run/secrets/greymother/token',
 };
 
 async function loadEnv(overrides: Record<string, string | undefined>): Promise<unknown> {
@@ -57,7 +56,6 @@ describe('env: forge-api settings', function () {
     await expect(loadEnv({})).resolves.toMatchObject({
       FORGE_API_URL: 'http://greymother-api',
       FORGE_API_TIMEOUT_MS: 5000,
-      FORGE_API_TOKEN_PATH: '/var/run/secrets/greymother/token',
     });
   });
 
@@ -93,8 +91,6 @@ describe('env: forge-api settings', function () {
     ['RUNNER_RETRY_INTERVAL_MS', '-1'],
     ['RUNNER_RETRY_INTERVAL_MS', '2147483648'],
     ['RUNNER_MAX_WORKERS', '-1'],
-    ['FORGE_API_TOKEN_PATH', undefined],
-    ['FORGE_API_TOKEN_PATH', ''],
   ])('should fail fast when %s is %s', async function (key, value) {
     await expect(loadEnv({ [key]: value })).rejects.toThrow('process.exit(1)');
   });
