@@ -39,7 +39,10 @@ describe('createStationFlow', function () {
       await expect(
         createStationFlow({ waitForTicket })(message, { requestId, signal }),
       ).resolves.toBeUndefined();
-      expect(waitForTicket).toHaveBeenCalledWith({ ticket: 'GM-42', requestId }, { signal });
+      expect(waitForTicket).toHaveBeenCalledWith(
+        { ticketId: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07', requestId },
+        { signal },
+      );
     },
   );
 
@@ -53,7 +56,11 @@ describe('createStationFlow', function () {
     });
     await vi.waitFor(() =>
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ ticket: 'GM-42', requestId }),
+        expect.objectContaining({
+          ticketId: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
+          ticket: 'GM-42',
+          requestId,
+        }),
         expect.stringContaining('holding the message uncommitted'),
       ),
     );

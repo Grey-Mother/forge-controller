@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * A `station.requested` message: run `station` for the ticket `ticket_key` (`GM-42`), across
+ * A `station.requested` message: run `station` for the ticket `ticket_id` (`ticket_key`, e.g. `GM-42`), across
  * `repositories` (`owner/repo`). `run_id` names this run; `attempt` tells retries of the same
  * station apart. Field names match the wire. Extra fields are ignored, so producers can add some
  * without breaking the runner.
@@ -9,7 +9,7 @@ import { z } from 'zod';
 const stationRequestedSchema = z.object({
   run_id: z.uuid(),
   ticket_id: z.uuid(),
-  // forge-api looks tickets up by key (`GET /v1/tickets/{key}`), not by id.
+  // The ticket check looks the ticket up by id (forge-api `GET /v1/tickets/{id}`); the key is for logs.
   ticket_key: z.string().min(1),
   station: z.string().min(1),
   attempt: z.number().int().nonnegative(),
