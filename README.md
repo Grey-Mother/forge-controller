@@ -120,15 +120,16 @@ the cluster `kubectl` happens to be on.
 Validation step 2 from the design asks forge-api (greymother-api) whether the ticket a
 `station.requested` message names exists.
 
-- `src/integrations/forge-api/forge-api.client.ts`: `getTicket(key, requestId)` calls
-  `GET /v1/tickets/{key}` with `Authorization: Bearer <service-account token>` and `X-Request-Id`,
-  and answers `found` (a 2xx with a JSON object body), `not_found` (a 404 with forge-api's
-  `{ code, ... }` error body), `invalid` (an empty, `.` or `..` key, without calling forge-api) or
-  `unavailable` (everything else: timeout, connection error, 5xx, 401/403, an empty or unreadable
-  token file, a 404 that did not come from forge-api, or a 2xx without a JSON object, such as an
-  ingress's HTML page). The token is read from `FORGE_API_TOKEN_PATH` on every call, so kubelet's rotation
-  is picked up.
-- `src/runner/ticket-check.ts`: `TicketCheck.waitForTicket({ ticket, requestId }, { signal, heartbeat, heartbeatIntervalMs })`
+- `src/integrations/forge-api/forge-api.client.ts`: `getTicket(id, requestId)` calls forge-api's
+  `getTicketById`, `GET /v1/tickets/{id}` (a UUID), with `X-Request-Id` and
+  `Authorization: Bearer <service-account token>`. It answers `found` (a 2xx with a JSON object
+  body), `not_found` (a 404 whose `{ description }` is forge-api's `Ticket '<id>' does not exist`),
+  `invalid` (an id that is not a UUID, without calling forge-api) or `unavailable` (everything else:
+  timeout, connection error, 5xx, 400/401/403, an empty or unreadable token file, any other 404, such
+  as forge-api's unknown-route 404 or an ingress's page, or a 2xx without a JSON object). The token
+  is read from `FORGE_API_TOKEN_PATH` on every call, so kubelet's rotation is picked up. forge-api's
+  spec declares no auth yet; the token is sent for when it does.
+- `src/runner/ticket-check.ts`: `TicketCheck.waitForTicket({ ticketId, requestId }, { signal, heartbeat, heartbeatIntervalMs })`
   resolves `found` (go on to the next check), `not_found` (logged and counted; the Kafka loop
   commits the message and creates no Job) or `invalid` (logged as a bad message, not counted, and
   dropped the same way). While forge-api is unavailable it sleeps `RUNNER_RETRY_INTERVAL_MS` and

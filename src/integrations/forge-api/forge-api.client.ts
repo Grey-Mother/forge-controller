@@ -4,18 +4,20 @@ import { Headers } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 
 /**
- * forge-api is greymother-api. From its design ("GreyMother API Design", #api):
- * - `GET /v1/tickets/{key}` reads one ticket. Only whether it exists matters here.
- * - Services authenticate with a Kubernetes service-account token for audience `greymother-api`
- *   (checked with TokenReview), sent as `Authorization: Bearer`. The token is a projected volume
- *   that kubelet rotates, so it is read from its file on every call.
- * - Every route takes `X-Request-Id`. Errors are `{ code, description, more_info }`.
+ * forge-api is greymother-api. From its OpenAPI spec (Grey-Mother/forge `src/docs/swagger.yaml`):
+ * - `GET /v1/tickets/{id}` (`getTicketById`) reads one ticket by its UUID. Only whether it exists
+ *   matters here. `X-Request-Id` is required.
+ * - Errors are `{ description }`. A missing ticket is a 404 with the description
+ *   `Ticket '<id>' does not exist`; a malformed id is a 400 from the request validator.
+ * - The spec declares no auth yet. The design has services send a Kubernetes service-account token
+ *   for audience `greymother-api` as `Authorization: Bearer`; it is sent already, read from its
+ *   projected file on every call so kubelet's rotation is picked up.
  *
- * Only a 404 that carries that error body counts as "not found", and only a 2xx with a JSON object
- * as "found": anything else at that status comes from something in front of forge-api (a wrong
- * base URL, an ingress with no route), and would otherwise drop or pass every message. Everything
+ * Only that exact 404 counts as "not found", and only a 2xx with a JSON object as "found". forge-api
+ * answers an unknown route (e.g. a base URL with a wrong path prefix) with a 404 of the same shape,
+ * and an ingress with its own page: either would otherwise drop or pass every message. Everything
  * else is "unavailable": the design keeps the message for every failure except a missing ticket.
- * A key that cannot name a ticket is "invalid", without asking forge-api.
+ * An id that is not a UUID is "invalid", without asking forge-api (it would only answer 400).
  */
 export type TicketLookup = 'found' | 'not_found' | 'invalid' | 'unavailable';
 
@@ -24,6 +26,9 @@ export interface ForgeApiConfig {
   timeoutMs: number;
   tokenPath: string;
 }
+
+// The `format: uuid` check forge-api's request validator applies to the path id.
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 type ReadToken = (path: string) => Promise<string>;
 
@@ -52,11 +57,10 @@ export class ForgeApiClient {
    * `signal` cancels a lookup in flight (shutdown, rebalance): the call then rejects with the
    * signal's reason instead of answering.
    */
-  async getTicket(key: string, requestId: string, signal?: AbortSignal): Promise<TicketLookup> {
-    const log = { ticket: key, requestId };
+  async getTicket(id: string, requestId: string, signal?: AbortSignal): Promise<TicketLookup> {
+    const log = { ticketId: id, requestId };
 
-    // These keys collapse to `GET /v1/tickets/` (the list route) or `/v1/` and would look found.
-    if (key === '' || key === '.' || key === '..') return 'invalid';
+    if (!UUID.test(id)) return 'invalid';
 
     let token: string;
 
@@ -73,7 +77,7 @@ export class ForgeApiClient {
     let response: AxiosResponse;
 
     try {
-      response = await this.http.get(`/v1/tickets/${encodeURIComponent(key)}`, {
+      response = await this.http.get(`/v1/tickets/${id}`, {
         headers: { Authorization: `Bearer ${token}`, [Headers.X_REQUEST_ID]: requestId },
         signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
       });
@@ -92,25 +96,26 @@ export class ForgeApiClient {
     }
 
     const { status, data } = response;
-    const code: string | undefined = errorCode(data);
+    const description: string | undefined = errorDescription(data);
 
     if (status >= 200 && status < 300 && typeof data === 'object' && data !== null) return 'found';
 
-    if (status === 404 && code !== undefined) return 'not_found';
+    if (status === 404 && description === `Ticket '${id}' does not exist`) return 'not_found';
 
-    // A 4xx (401, 403, 400) will not fix itself: log it louder than a 5xx.
+    // A 4xx (401, 403, 400, an unknown-route 404) will not fix itself: log it louder than a 5xx.
     const level = status >= 500 ? 'warn' : 'error';
 
-    logger[level]({ ...log, status, code }, 'forge-api ticket lookup failed');
+    logger[level]({ ...log, status, description }, 'forge-api ticket lookup failed');
 
     return 'unavailable';
   }
 }
 
-function errorCode(body: unknown): string | undefined {
+// forge-api's ErrorResponse: `{ description: string }`.
+function errorDescription(body: unknown): string | undefined {
   if (typeof body !== 'object' || body === null) return undefined;
 
-  const { code } = body as { code?: unknown };
+  const { description } = body as { description?: unknown };
 
-  return typeof code === 'string' ? code : undefined;
+  return typeof description === 'string' ? description : undefined;
 }

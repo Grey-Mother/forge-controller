@@ -9,7 +9,8 @@ export interface TicketCheckConfig {
 }
 
 export interface TicketRequest {
-  ticket: string;
+  // The ticket's UUID (forge-api's `id`), not its `GM-123` key.
+  ticketId: string;
   // Sent to forge-api as X-Request-Id and logged, e.g. the message's topic-partition-offset.
   requestId: string;
 }
@@ -31,7 +32,7 @@ export interface TicketWaitOptions {
  * - `found`: go on to the next check.
  * - `not_found`: the message ends here. It is logged and counted; the caller commits it and
  *   creates no Job.
- * - `invalid`: the key cannot name a ticket (empty, `.`, `..`); forge-api is not asked. Dropped
+ * - `invalid`: the id is not a UUID, so it cannot name a ticket; forge-api is not asked. Dropped
  *   like `not_found`, but logged as a bad message and not counted as a missing ticket.
  * - No answer: sleep retry_interval and ask again; nothing is committed meanwhile.
  */
@@ -43,7 +44,7 @@ export class TicketCheck {
   ) {}
 
   async waitForTicket(
-    { ticket, requestId }: TicketRequest,
+    { ticketId, requestId }: TicketRequest,
     {
       signal,
       heartbeat,
@@ -57,19 +58,22 @@ export class TicketCheck {
       for (;;) {
         signal?.throwIfAborted();
 
-        const lookup = await this.forgeApi.getTicket(ticket, requestId, signal);
+        const lookup = await this.forgeApi.getTicket(ticketId, requestId, signal);
 
         if (lookup === 'found') return lookup;
 
         if (lookup === 'invalid') {
-          logger.error({ ticket, requestId }, 'Invalid ticket key; dropping the request');
+          logger.error({ ticketId, requestId }, 'Invalid ticket id; dropping the request');
 
           return lookup;
         }
 
         if (lookup === 'not_found') {
           ticketsNotFoundCounter.inc();
-          logger.warn({ ticket, requestId }, 'Ticket not found in forge-api; dropping the request');
+          logger.warn(
+            { ticketId, requestId },
+            'Ticket not found in forge-api; dropping the request',
+          );
 
           return lookup;
         }
@@ -79,7 +83,7 @@ export class TicketCheck {
         waiting = true;
 
         logger.info(
-          { ticket, requestId },
+          { ticketId, requestId },
           `forge-api unavailable; retrying the ticket check in ${this.config.retryIntervalMs}ms`,
         );
         await this.sleepFn(this.config.retryIntervalMs, signal);

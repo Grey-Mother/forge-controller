@@ -10,7 +10,8 @@ const { logger } = vi.hoisted(() => ({
 vi.mock('../../src/helpers/logger', () => ({ logger }));
 
 const config = { retryIntervalMs: 15_000 };
-const request = { ticket: 'FAC-123', requestId: 'station.requested-0-42' };
+const TICKET_ID = '35c396a1-bff2-46c2-9354-3b5216996597';
+const request = { ticketId: TICKET_ID, requestId: 'station.requested-0-42' };
 
 async function metricValue(name: string, labels: Record<string, string> = {}): Promise<number> {
   const metric = await register.getSingleMetric(name)?.get();
@@ -32,7 +33,7 @@ describe('TicketCheck.waitForTicket', function () {
     const check = new TicketCheck({ getTicket }, config, sleep);
 
     await expect(check.waitForTicket(request)).resolves.toBe('found');
-    expect(getTicket).toHaveBeenCalledWith('FAC-123', 'station.requested-0-42', undefined);
+    expect(getTicket).toHaveBeenCalledWith(TICKET_ID, 'station.requested-0-42', undefined);
     expect(sleep).not.toHaveBeenCalled();
   });
 
@@ -44,7 +45,7 @@ describe('TicketCheck.waitForTicket', function () {
     await expect(check.waitForTicket(request)).resolves.toBe('not_found');
     expect(await metricValue('forge_runner_tickets_not_found_total')).toBe(before + 1);
     expect(logger.warn).toHaveBeenCalledWith(
-      { ticket: 'FAC-123', requestId: 'station.requested-0-42' },
+      { ticketId: TICKET_ID, requestId: 'station.requested-0-42' },
       'Ticket not found in forge-api; dropping the request',
     );
     expect(sleep).not.toHaveBeenCalled();
@@ -55,11 +56,11 @@ describe('TicketCheck.waitForTicket', function () {
     const sleep = vi.fn();
     const check = new TicketCheck({ getTicket: async () => 'invalid' }, config, sleep);
 
-    await expect(check.waitForTicket({ ...request, ticket: '' })).resolves.toBe('invalid');
+    await expect(check.waitForTicket({ ...request, ticketId: 'GM-123' })).resolves.toBe('invalid');
     expect((await metricValue('forge_runner_tickets_not_found_total')) || 0).toBe(before);
     expect(logger.error).toHaveBeenCalledWith(
-      { ticket: '', requestId: 'station.requested-0-42' },
-      'Invalid ticket key; dropping the request',
+      { ticketId: 'GM-123', requestId: 'station.requested-0-42' },
+      'Invalid ticket id; dropping the request',
     );
     expect(logger.warn).not.toHaveBeenCalled();
     expect(sleep).not.toHaveBeenCalled();
