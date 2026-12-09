@@ -1,5 +1,6 @@
 import { ticketsNotFoundCounter, waitingGauge } from './runner.metrics';
 import { ForgeApiClient, TicketLookup } from '../integrations/forge-api/forge-api.client';
+import { DEFAULT_HEARTBEAT_INTERVAL_MS, Heartbeat, startHeartbeat } from './heartbeat';
 import { defaultSleep, Sleep } from './sleep';
 import { logger } from '../helpers/logger';
 
@@ -16,8 +17,12 @@ export interface TicketRequest {
 export interface TicketWaitOptions {
   // Aborts the wait (shutdown, rebalance). The pending sleep rejects with an AbortError.
   signal?: AbortSignal;
-  // Runs before every sleep, e.g. to heartbeat Kafka so the held message is not redelivered.
-  onWait?: () => Promise<void> | void;
+  /*
+    Called every heartbeatIntervalMs for the whole check, forge-api requests included (see
+    startHeartbeat), so the held message is not redelivered. Rejections are logged.
+   */
+  heartbeat?: Heartbeat;
+  heartbeatIntervalMs?: number;
 }
 
 /**
@@ -39,8 +44,13 @@ export class TicketCheck {
 
   async waitForTicket(
     { ticket, requestId }: TicketRequest,
-    { signal, onWait }: TicketWaitOptions = {},
+    {
+      signal,
+      heartbeat,
+      heartbeatIntervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS,
+    }: TicketWaitOptions = {},
   ): Promise<Exclude<TicketLookup, 'unavailable'>> {
+    const stopHeartbeat = startHeartbeat(heartbeat, heartbeatIntervalMs, 'forge-api');
     let waiting = false;
 
     try {
@@ -72,10 +82,10 @@ export class TicketCheck {
           { ticket, requestId },
           `forge-api unavailable; retrying the ticket check in ${this.config.retryIntervalMs}ms`,
         );
-        await onWait?.();
         await this.sleepFn(this.config.retryIntervalMs, signal);
       }
     } finally {
+      stopHeartbeat();
       if (waiting) waitingGauge.dec({ blocked_by: 'forge_api' });
     }
   }

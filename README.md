@@ -127,11 +127,12 @@ Validation step 2 from the design asks forge-api (greymother-api) whether the ti
   token file, a 404 that did not come from forge-api, or a 2xx without a JSON object, such as an
   ingress's HTML page). The token is read from `FORGE_API_TOKEN_PATH` on every call, so kubelet's rotation
   is picked up.
-- `src/runner/ticket-check.ts`: `TicketCheck.waitForTicket({ ticket, requestId }, { signal, onWait })`
+- `src/runner/ticket-check.ts`: `TicketCheck.waitForTicket({ ticket, requestId }, { signal, heartbeat, heartbeatIntervalMs })`
   resolves `found` (go on to the next check), `not_found` (logged and counted; the Kafka loop
   commits the message and creates no Job) or `invalid` (logged as a bad message, not counted, and
-  dropped the same way). While forge-api is unavailable it calls `onWait`, sleeps
-  `RUNNER_RETRY_INTERVAL_MS` and asks again, with nothing committed.
+  dropped the same way). While forge-api is unavailable it sleeps `RUNNER_RETRY_INTERVAL_MS` and
+  asks again, with nothing committed. `heartbeat` runs on its own timer for the whole check, as in
+  `waitForCapacity`.
 
 In the cluster the token is a projected service-account token for audience `greymother-api`:
 
@@ -179,7 +180,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_HOST`                         | string | `<host-ip>:9092`                   | Kafka broker. Provided by ArgoCD outside local.                                                          |
 | `KAFKA_ACKS`                         | number | `1`                                | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.                                     |
 | `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`           | Consumer group prefix; CI appends the branch slug.                                                       |
-| `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms). Must exceed `RUNNER_RETRY_INTERVAL_MS` + `FORGE_API_TIMEOUT_MS`.    |
+| `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms).                                                                     |
 | `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                                  |
 | `K8S_NAMESPACE`                      | string | `grey-mother`                      | Namespace the worker Jobs run in.                                                                        |
 | `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                                     |
@@ -197,9 +198,6 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 
 Notes:
 
-- `RUNNER_RETRY_INTERVAL_MS` + `FORGE_API_TIMEOUT_MS` must be less than `KAFKA_SESSION_TIMEOUT`, or
-  startup fails: a message held by the capacity or ticket check heartbeats once per retry, and a
-  longer gap would get the consumer evicted and the message redelivered.
 - `int` fields reject non-integers (e.g. `PORT=4500.5` fails); `number` fields accept any numeric value.
 - Unknown environment variables are ignored rather than rejected, so `loadEnv.sh` can write extras
   such as `HOST_IP`, `APP_URL`, and `KAFKAJS_NO_PARTITIONER_WARNING` without touching the schema.

@@ -72,29 +72,14 @@ describe('env: forge-api settings', function () {
     ).resolves.toMatchObject({ FORGE_API_TIMEOUT_MS: 2147483647, RUNNER_MAX_WORKERS: 0 });
   });
 
-  it('should fail fast when a retry plus a forge-api timeout outlasts the Kafka session', async function () {
-    // The local values before this check: a 15 s sleep against a 9 s session.
+  it('should accept a retry_interval longer than the Kafka session (held messages heartbeat on a timer)', async function () {
     await expect(
       loadEnv({
         KAFKA_SESSION_TIMEOUT: '9000',
         RUNNER_RETRY_INTERVAL_MS: '15000',
         FORGE_API_TIMEOUT_MS: '5000',
       }),
-    ).rejects.toThrow('process.exit(1)');
-    await expect(
-      loadEnv({
-        KAFKA_SESSION_TIMEOUT: '20000',
-        RUNNER_RETRY_INTERVAL_MS: '15000',
-        FORGE_API_TIMEOUT_MS: '5000',
-      }),
-    ).rejects.toThrow('process.exit(1)');
-    await expect(
-      loadEnv({
-        KAFKA_SESSION_TIMEOUT: '20001',
-        RUNNER_RETRY_INTERVAL_MS: '15000',
-        FORGE_API_TIMEOUT_MS: '5000',
-      }),
-    ).resolves.toMatchObject({ KAFKA_SESSION_TIMEOUT: 20001 });
+    ).resolves.toMatchObject({ KAFKA_SESSION_TIMEOUT: 9000, RUNNER_RETRY_INTERVAL_MS: 15000 });
   });
 
   it.each([

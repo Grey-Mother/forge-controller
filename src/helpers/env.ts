@@ -84,16 +84,4 @@ const env = cleanEnv(process.env, {
   FORGE_API_TOKEN_PATH: nonEmptyStr(),
 });
 
-// A message held by a runner check heartbeats Kafka once per retry (onWait), then sleeps
-// RUNNER_RETRY_INTERVAL_MS and asks forge-api again (up to FORGE_API_TIMEOUT_MS). If that gap
-// outlasts the session, the broker evicts the consumer and redelivers the held message.
-if (env.RUNNER_RETRY_INTERVAL_MS + env.FORGE_API_TIMEOUT_MS >= env.KAFKA_SESSION_TIMEOUT) {
-  console.error(
-    `RUNNER_RETRY_INTERVAL_MS (${env.RUNNER_RETRY_INTERVAL_MS}) + FORGE_API_TIMEOUT_MS ` +
-      `(${env.FORGE_API_TIMEOUT_MS}) must be less than KAFKA_SESSION_TIMEOUT ` +
-      `(${env.KAFKA_SESSION_TIMEOUT}): a held message would miss its heartbeat and be redelivered.`,
-  );
-  process.exit(1);
-}
-
 export { env };

@@ -116,14 +116,12 @@ describe('TicketCheck.waitForTicket', function () {
       // While sleeping, the request is reported as waiting on forge-api.
       expect(await metricValue('forge_runner_waiting', { blocked_by: 'forge_api' })).toBe(1);
     });
-    const onWait = vi.fn();
     const check = new TicketCheck({ getTicket }, config, sleep);
 
-    await expect(check.waitForTicket(request, { onWait })).resolves.toBe('found');
+    await expect(check.waitForTicket(request)).resolves.toBe('found');
     expect(getTicket).toHaveBeenCalledTimes(3);
     expect(sleep).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenCalledWith(15_000, undefined);
-    expect(onWait).toHaveBeenCalledTimes(2);
     expect(await metricValue('forge_runner_waiting', { blocked_by: 'forge_api' })).toBe(0);
   });
 
@@ -158,17 +156,71 @@ describe('TicketCheck.waitForTicket', function () {
     expect(getTicket).not.toHaveBeenCalled();
   });
 
-  it('should propagate an onWait failure rather than keep waiting', async function () {
-    const sleep = vi.fn();
-    const check = new TicketCheck({ getTicket: async () => 'unavailable' }, config, sleep);
+  describe('heartbeat', function () {
+    // vi's fake timers patch the global setTimeout, not timers/promises: sleep on the global one.
+    const fakeSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
 
-    await expect(
-      check.waitForTicket(request, {
-        onWait: async () => {
-          throw new Error('heartbeat failed');
-        },
-      }),
-    ).rejects.toThrow('heartbeat failed');
-    expect(sleep).not.toHaveBeenCalled();
+        signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(signal.reason);
+        });
+      });
+
+    afterEach(function () {
+      vi.useRealTimers();
+    });
+
+    it('should heartbeat on its own timer through a retry_interval longer than the session', async function () {
+      vi.useFakeTimers();
+      const getTicket = vi.fn().mockResolvedValueOnce('unavailable').mockResolvedValue('found');
+      const heartbeat = vi.fn();
+      const check = new TicketCheck({ getTicket }, config, fakeSleep);
+
+      const wait = check.waitForTicket(request, { heartbeat, heartbeatIntervalMs: 1000 });
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(wait).resolves.toBe('found');
+      expect(heartbeat).toHaveBeenCalledTimes(15);
+
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(heartbeat).toHaveBeenCalledTimes(15);
+    });
+
+    it('should heartbeat while a forge-api request is in flight', async function () {
+      vi.useFakeTimers();
+      const getTicket = vi.fn(
+        () => new Promise<'found'>((resolve) => setTimeout(() => resolve('found'), 5000)),
+      );
+      const heartbeat = vi.fn();
+      const check = new TicketCheck({ getTicket }, config, fakeSleep);
+
+      const wait = check.waitForTicket(request, { heartbeat });
+
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(wait).resolves.toBe('found');
+      expect(heartbeat).toHaveBeenCalledTimes(5);
+    });
+
+    it('should keep waiting when a heartbeat rejects, and log it', async function () {
+      vi.useFakeTimers();
+      const getTicket = vi.fn().mockResolvedValueOnce('unavailable').mockResolvedValue('found');
+      const heartbeat = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('rebalancing'))
+        .mockResolvedValue(undefined);
+      const check = new TicketCheck({ getTicket }, config, fakeSleep);
+
+      const wait = check.waitForTicket(request, { heartbeat });
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(wait).resolves.toBe('found');
+      expect(heartbeat).toHaveBeenCalledTimes(15);
+      expect(logger.warn).toHaveBeenCalledWith(
+        { err: expect.any(Error) },
+        'Heartbeat while waiting for forge-api failed',
+      );
+    });
   });
 });
