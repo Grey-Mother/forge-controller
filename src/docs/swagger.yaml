@@ -314,7 +314,7 @@ components:
             type: string
         env:
           type: object
-          description: Names match [-._a-zA-Z][-._a-zA-Z0-9]*.
+          description: Names match [-._a-zA-Z][-._a-zA-Z0-9]*, and are not "." or start with "..".
           additionalProperties:
             type: string
         labels:

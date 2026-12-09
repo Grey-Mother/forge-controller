@@ -50,9 +50,11 @@ const labelValue = z
   .regex(/^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$/, 'must be a Kubernetes label value');
 
 // The strict rule every Kubernetes version accepts (newer ones allow more).
+// Kubernetes also rejects "." and names starting with "..".
 const envName = z
   .string()
-  .regex(/^[-._a-zA-Z][-._a-zA-Z0-9]*$/, 'must be a valid environment variable name');
+  .regex(/^[-._a-zA-Z][-._a-zA-Z0-9]*$/, 'must be a valid environment variable name')
+  .refine((name) => name !== '.' && !name.startsWith('..'), 'must not be "." or start with ".."');
 
 export const listQuerySchema = z.object({ labelSelector: z.string().min(1).optional() }).strict();
 

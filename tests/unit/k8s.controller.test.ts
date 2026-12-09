@@ -108,6 +108,9 @@ describe('K8sController', function () {
     ['the job-name label Kubernetes sets', { labels: { 'batch.kubernetes.io/job-name': 'x' } }],
     ['an env name with a space', { env: { 'MY VAR': 'x' } }],
     ['an env name starting with a digit', { env: { '1VAR': 'x' } }],
+    ['the env name "."', { env: { '.': 'x' } }],
+    ['the env name ".."', { env: { '..': 'x' } }],
+    ['an env name starting with ".."', { env: { '..FOO': 'x' } }],
     ['an image with a space', { image: 'busybox latest' }],
   ])('should reject %s with a 400', async function (_case, extra) {
     const ctx = context({ body: { name: 'a', image: 'busybox', ...extra } });
