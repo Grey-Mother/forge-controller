@@ -1,0 +1,180 @@
+import { BatchV1Api, V1Container, V1EnvVar, V1Job, V1PodSpec } from '@kubernetes/client-node';
+import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
+import { ConflictError } from '../../helpers/errors';
+import { hasStatus } from './k8s.errors';
+import HttpStatusCodes from 'http-status-codes';
+
+const WORKER_CONTAINER: string = 'worker';
+
+export interface WorkerJobSpec {
+  name: string;
+  image: string;
+  command?: string[];
+  args?: string[];
+  env?: Record<string, string>;
+  labels?: Record<string, string>;
+  ttlSecondsAfterFinished: number;
+  activeDeadlineSeconds?: number;
+}
+
+export class JobsRepository {
+  readonly labels: LabelKeys;
+
+  constructor(
+    private readonly batchApi: BatchV1Api,
+    private readonly namespace: string,
+    private readonly managedBy: string,
+    labelPrefix: string,
+    // Called for every Job, so a ConfigMap edit applies to the next run. Must return a batch/v1
+    // Job with spec.template.spec (loadJobTemplate checks it) and throw when it cannot.
+    private readonly readTemplate: () => V1Job,
+  ) {
+    this.labels = labelKeys(labelPrefix);
+  }
+
+  /**
+   * Builds a worker Job on top of the template (resources, scheduling, volumes, sidecars...).
+   * The run sets the name, labels and the 'worker' container's image/command/args/env; the code
+   * always enforces one pod, never retried by Kubernetes (retries belong to the orchestrator), no
+   * Kubernetes access from inside the pod, and removal by Kubernetes after its TTL.
+   * The template is read fresh each time; if it cannot be read the build throws and no Job is made.
+   */
+  buildWorkerJob(spec: WorkerJobSpec): V1Job {
+    // Fresh per call; nothing below mutates it, every level is copied.
+    const base: V1Job = this.readTemplate();
+    // Dropped from the template: Kubernetes generates the selector from the Job's uid, and a
+    // hand-written one could match (and adopt) another Job's pods.
+    const { selector: _selector, manualSelector: _manualSelector, ...baseSpec } = base.spec!;
+    const podTemplate = base.spec!.template;
+    const podSpec: V1PodSpec = podTemplate.spec!;
+    const jobLabels: Record<string, string> = {
+      ...base.metadata?.labels,
+      ...spec.labels,
+      [this.labels.MANAGED_BY]: this.managedBy,
+    };
+    const podLabels: Record<string, string> = {
+      ...podTemplate.metadata?.labels,
+      ...spec.labels,
+      [this.labels.MANAGED_BY]: this.managedBy,
+    };
+
+    return {
+      apiVersion: 'batch/v1',
+      kind: 'Job',
+      metadata: {
+        ...(base.metadata?.annotations && { annotations: base.metadata.annotations }),
+        name: spec.name,
+        namespace: this.namespace,
+        labels: jobLabels,
+      },
+      spec: {
+        ...baseSpec,
+        // One pod per Job: the running-Job count is the capacity check, so a Job must be one worker.
+        parallelism: 1,
+        completions: 1,
+        // A suspended Job never starts a pod but still counts as running, holding a slot forever.
+        suspend: false,
+        // Never retried by Kubernetes: retries belong to the orchestrator.
+        backoffLimit: 0,
+        ttlSecondsAfterFinished: spec.ttlSecondsAfterFinished,
+        ...(spec.activeDeadlineSeconds !== undefined && {
+          activeDeadlineSeconds: spec.activeDeadlineSeconds,
+        }),
+        template: {
+          metadata: { ...podTemplate.metadata, labels: podLabels },
+          spec: {
+            ...podSpec,
+            restartPolicy: 'Never',
+            automountServiceAccountToken: false,
+            containers: this.withWorker(podSpec.containers ?? [], spec),
+          },
+        },
+      },
+    };
+  }
+
+  // Fills the template's 'worker' container (or adds one); other containers are kept as they are.
+  private withWorker(containers: V1Container[], spec: WorkerJobSpec): V1Container[] {
+    const template: V1Container | undefined = containers.find((c) => c.name === WORKER_CONTAINER);
+    const runEnv: V1EnvVar[] = Object.entries(spec.env ?? {}).map(([name, value]) => ({
+      name,
+      value,
+    }));
+    // The run's values win over the template's for the same name.
+    const env: V1EnvVar[] = [
+      ...(template?.env ?? []).filter(({ name }) => !(spec.env && Object.hasOwn(spec.env, name))),
+      ...runEnv,
+    ];
+    const worker: V1Container = {
+      ...template,
+      name: WORKER_CONTAINER,
+      image: spec.image,
+      ...(spec.command && { command: spec.command }),
+      ...(spec.args && { args: spec.args }),
+      ...(env.length && { env }),
+    };
+
+    return template
+      ? containers.map((c) => (c === template ? worker : c))
+      : [...containers, worker];
+  }
+
+  // The Job name comes from the run, so creating the same run twice is a 409, not a second worker.
+  async create(job: V1Job): Promise<V1Job> {
+    try {
+      return await this.batchApi.createNamespacedJob({ namespace: this.namespace, body: job });
+    } catch (err) {
+      if (hasStatus(err, HttpStatusCodes.CONFLICT))
+        throw new ConflictError(`Job '${job.metadata?.name}' already exists`);
+
+      throw err;
+    }
+  }
+
+  async get(name: string): Promise<V1Job | undefined> {
+    try {
+      return await this.batchApi.readNamespacedJob({ name, namespace: this.namespace });
+    } catch (err) {
+      if (hasStatus(err, HttpStatusCodes.NOT_FOUND)) return undefined;
+
+      throw err;
+    }
+  }
+
+  async list(labelSelector?: string): Promise<V1Job[]> {
+    const { items } = await this.batchApi.listNamespacedJob({
+      namespace: this.namespace,
+      ...(labelSelector && { labelSelector }),
+    });
+
+    return items;
+  }
+
+  // Background propagation: the Job goes now, Kubernetes removes its pods right after.
+  async delete(name: string): Promise<boolean> {
+    try {
+      await this.batchApi.deleteNamespacedJob({
+        name,
+        namespace: this.namespace,
+        propagationPolicy: 'Background',
+      });
+
+      return true;
+    } catch (err) {
+      if (hasStatus(err, HttpStatusCodes.NOT_FOUND)) return false;
+
+      throw err;
+    }
+  }
+
+  async listManaged(): Promise<V1Job[]> {
+    return this.list(selectorFor({ [this.labels.MANAGED_BY]: this.managedBy }));
+  }
+
+  // The capacity check: running worker Jobs, compared against max_workers by the caller.
+  async countRunning(): Promise<number> {
+    const jobs: V1Job[] = await this.listManaged();
+
+    return jobs.filter(isJobRunning).length;
+  }
+}
