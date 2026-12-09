@@ -206,6 +206,8 @@ setv K8S_LABEL_PREFIX=forge # Prefix of the worker Job label keys (<prefix>/mana
 setv K8S_MANAGED_BY_LABEL=runner-controller # Value of the <prefix>/managed-by label on worker Jobs
 setv K8S_JOB_TTL_AFTER_FINISHED_SECONDS=3600 # Kubernetes deletes a finished Job (and its pod) after this
 setv K8S_JOB_TEMPLATE_PATH=/etc/forge/job-template/job.yaml # Worker Job template, mounted from the forge-worker-job-template ConfigMap
+setv RUNNER_MAX_WORKERS=10 # runner.concurrency.max_workers: a Job is created only while fewer worker Jobs run
+setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep between capacity checks when full
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
 
 # Env-specific blocks (only what differs)
@@ -223,7 +225,8 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_TIMEOUT=1
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug
-    setv K8S_IN_CLUSTER=false # Uses your kubeconfig's current context
+    setv K8S_IN_CLUSTER=false # Uses KUBECONFIG below
+    setv KUBECONFIG=./local/kind.kubeconfig # The kind cluster from ./scripts/kind.sh, whatever kubectl's current context is
     setv K8S_JOB_TEMPLATE_PATH=./local/worker-job-template.yaml # Local-only template; no ConfigMap mount locally
     setv ENABLE_DEBUG_ROUTES=true
     ;;

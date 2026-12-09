@@ -11,7 +11,8 @@ import {
 import { JobsRepository } from '../../integrations/k8s/k8s.jobs';
 import { PodsRepository } from '../../integrations/k8s/k8s.pods';
 import { isJobRunning } from '../../integrations/k8s/k8s.labels';
-import { NotFoundError } from '../../helpers/errors';
+import { NotFoundError, TooManyRequestsError } from '../../helpers/errors';
+import { CapacityDecision, CapacityGate } from '../../runner/capacity';
 import { parseInput } from '../../helpers/validation';
 import { V1Job, V1Pod } from '@kubernetes/client-node';
 import HttpStatusCodes from 'http-status-codes';
@@ -25,6 +26,7 @@ export class K8sController {
   constructor(
     private readonly jobs: JobsRepository,
     private readonly pods: PodsRepository,
+    private readonly capacity: CapacityGate,
     private readonly jobTtlSeconds: number,
   ) {}
 
@@ -41,6 +43,11 @@ export class K8sController {
     ctx.status = HttpStatusCodes.OK;
   }
 
+  async getCapacity(ctx: Context): Promise<void> {
+    ctx.body = await this.capacity.check();
+    ctx.status = HttpStatusCodes.OK;
+  }
+
   async getJob(ctx: Context): Promise<void> {
     const name: string = parseInput(resourceNameSchema, ctx.params.name);
     const job: V1Job | undefined = await this.jobs.get(name);
@@ -53,6 +60,19 @@ export class K8sController {
 
   async createJob(ctx: Context): Promise<void> {
     const input = parseInput(createJobSchema, ctx.request.body);
+    const decision: CapacityDecision = await this.capacity.check();
+
+    setCapacityHeaders(ctx, decision);
+
+    // Same rule as the admission loop: never create a Job that cannot run right away.
+    if (!decision.admitted) {
+      ctx.set('Retry-After', String(Math.ceil(this.capacity.retryIntervalMs / 1000)));
+
+      throw new TooManyRequestsError(
+        `No capacity: ${decision.running} of ${decision.maxWorkers} workers running`,
+      );
+    }
+
     const job: V1Job = await this.jobs.create(
       this.jobs.buildWorkerJob({ ...input, ttlSecondsAfterFinished: this.jobTtlSeconds }),
     );
@@ -94,4 +114,14 @@ export class K8sController {
     ctx.body = toPodSummary(pod);
     ctx.status = HttpStatusCodes.OK;
   }
+}
+
+/*
+  The worker cap as rate-limit headers, on the 201 and the 429 alike, so a client sees how close it
+  is before it is refused. There is no X-RateLimit-Reset: max_workers caps concurrent Jobs, not
+  requests per window, so no time resets it; the 429's Retry-After says when to try again.
+ */
+function setCapacityHeaders(ctx: Context, { running, maxWorkers }: CapacityDecision): void {
+  ctx.set('X-RateLimit-Limit', String(maxWorkers));
+  ctx.set('X-RateLimit-Remaining', String(Math.max(0, maxWorkers - running)));
 }

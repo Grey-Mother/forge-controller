@@ -54,6 +54,11 @@ paths:
       responses:
         '201':
           description: Job created
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
           content:
             application/json:
               schema:
@@ -62,6 +67,20 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          description: No capacity (max_workers Jobs running); retry after the Retry-After seconds
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -137,6 +156,20 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /v1/k8s/capacity:
+    get:
+      summary: Run the capacity check (running worker Jobs vs max_workers)
+      tags: [K8s]
+      responses:
+        '200':
+          description: Capacity decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CapacityDecision'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /v1/k8s/pods:
     get:
       summary: List pods in the controller namespace (debug)
@@ -178,6 +211,15 @@ paths:
           $ref: '#/components/responses/InternalServerError'
 
 components:
+  headers:
+    X-RateLimit-Limit:
+      description: max_workers, the most worker Jobs that may run at once
+      schema:
+        type: integer
+    X-RateLimit-Remaining:
+      description: Worker Jobs that can still start now (max_workers minus running, never below 0)
+      schema:
+        type: integer
   parameters:
     RequestId:
       in: header
@@ -279,6 +321,20 @@ components:
             type: string
         activeDeadlineSeconds:
           type: integer
+
+    CapacityDecision:
+      type: object
+      required: [admitted, running, maxWorkers]
+      properties:
+        admitted:
+          type: boolean
+        running:
+          type: integer
+        maxWorkers:
+          type: integer
+        blockedBy:
+          type: string
+          enum: [global]
 
     JobSummary:
       type: object

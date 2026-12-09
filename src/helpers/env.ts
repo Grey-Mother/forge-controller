@@ -61,6 +61,8 @@ const env = cleanEnv(process.env, {
   K8S_JOB_TTL_AFTER_FINISHED_SECONDS: nonNegativeInt(),
   K8S_JOB_TEMPLATE_PATH: str(),
   ENABLE_DEBUG_ROUTES: bool(),
+  RUNNER_MAX_WORKERS: int(),
+  RUNNER_RETRY_INTERVAL_MS: int(),
 });
 
 export { env };
