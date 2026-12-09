@@ -13,4 +13,5 @@ tests
 .dist
 # Keep tsconfig/jest config (needed at build time)
 dist
-
+# Not part of the image; keeps a chart-only change from rebuilding it
+chart

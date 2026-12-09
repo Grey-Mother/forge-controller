@@ -23,6 +23,15 @@ jobs:
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Check the main image exists
         run: docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY,,}/main:main" > /dev/null
+      # Before the release exists, everything about the chart that can fail without its version.
+      # After semantic-release has made the tag, a failure cannot be fixed by a rerun: the rerun
+      # stops at "nothing to release" and that version never gets a chart.
+      - uses: azure/setup-helm@v5
+      - name: Check the chart packages, and log in to the chart registry
+        run: |
+          helm lint chart/forge-controller --strict --set kafka.brokers=kafka:9092
+          helm package chart/forge-controller --destination "$RUNNER_TEMP/chart-check"
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
       # Picks the next version from the conventional commits since the last tag (fix → patch,
       # feat → minor, breaking → major), then creates the git tag and the GitHub release.
       - name: Semantic release
@@ -42,3 +51,14 @@ jobs:
         run: |
           REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker buildx imagetools create -t "$REPO/tags:$GIT_TAG" "$REPO/main:main"
+      # After the image, so a published chart never names an image that does not exist. The chart
+      # gets the release's version; its appVersion is the image tag, which is its default image.
+      # The package was checked and the registry login done before the release, so the push is
+      # the only new thing that can fail here.
+      - name: Publish the chart
+        env:
+          VERSION: ${{ steps.semantic.outputs.new_release_version }}
+          GIT_TAG: ${{ steps.semantic.outputs.new_release_git_tag }}
+        run: |
+          helm package chart/forge-controller --version "$VERSION" --app-version "$GIT_TAG"
+          helm push "forge-controller-$VERSION.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"

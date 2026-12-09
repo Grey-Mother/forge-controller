@@ -1,0 +1,12 @@
+apiVersion: v2
+name: forge-controller
+description: The Grey-Mother runner controller. Takes run requests from Kafka and starts the Kubernetes Jobs that do the work.
+type: application
+# Placeholders. The release workflow packages the chart with the version of the release and, as
+# appVersion, the tag of the image released with it.
+version: 0.0.0
+appVersion: '0.0.0'
+home: https://github.com/Grey-Mother/forge-controller
+sources:
+  - https://github.com/Grey-Mother/forge-controller
+keywords: [grey-mother, ai, agents, kafka, controller]

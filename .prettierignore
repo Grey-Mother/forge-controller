@@ -2,4 +2,5 @@ dist
 coverage
 node_modules
 pnpm-lock.yaml
-
+# Helm templates are Go templates, not YAML
+chart/*/templates
