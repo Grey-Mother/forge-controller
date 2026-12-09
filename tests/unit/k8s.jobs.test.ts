@@ -1,0 +1,314 @@
+import { ApiException, BatchV1Api, V1Job } from '@kubernetes/client-node';
+import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
+import { isJobRunning, labelKeys } from '../../src/integrations/k8s/k8s.labels';
+import { ConflictError } from '../../src/helpers/errors';
+import { vi } from 'vitest';
+
+const NAMESPACE = 'grey-mother';
+const MANAGED_BY = 'runner-controller';
+const PREFIX = 'forge.example.com';
+const Labels = labelKeys(PREFIX);
+const TEMPLATE: V1Job = {
+  apiVersion: 'batch/v1',
+  kind: 'Job',
+  metadata: { labels: { team: 'forge' }, annotations: { note: 'from-template' } },
+  spec: {
+    backoffLimit: 6,
+    parallelism: 4,
+    completions: 4,
+    suspend: true,
+    manualSelector: true,
+    selector: { matchLabels: { team: 'forge' } },
+    template: {
+      metadata: { labels: { tier: 'worker' } },
+      spec: {
+        restartPolicy: 'OnFailure',
+        automountServiceAccountToken: true,
+        nodeSelector: { pool: 'workers' },
+        containers: [
+          {
+            name: 'worker',
+            image: 'placeholder',
+            resources: { limits: { memory: '1Gi' } },
+            env: [
+              { name: 'KEEP', value: 'template' },
+              { name: 'OVERRIDE', value: 'template' },
+            ],
+          },
+          { name: 'sidecar', image: 'proxy:1' },
+        ],
+      },
+    },
+  },
+};
+
+function apiError(code: number): ApiException<string> {
+  return new ApiException(code, `HTTP ${code}`, '', {});
+}
+
+function job(name: string, conditions: { type: string; status: string }[] = []): V1Job {
+  return { metadata: { name }, status: { conditions } } as V1Job;
+}
+
+function mockBatchApi() {
+  return {
+    createNamespacedJob: vi.fn(),
+    readNamespacedJob: vi.fn(),
+    listNamespacedJob: vi.fn(),
+    deleteNamespacedJob: vi.fn(),
+  };
+}
+
+describe('JobsRepository', function () {
+  let api: ReturnType<typeof mockBatchApi>;
+  let jobs: JobsRepository;
+
+  beforeEach(function () {
+    api = mockBatchApi();
+    jobs = new JobsRepository(
+      api as unknown as BatchV1Api,
+      NAMESPACE,
+      MANAGED_BY,
+      PREFIX,
+      () => TEMPLATE,
+    );
+  });
+
+  describe('buildWorkerJob', function () {
+    function build(): V1Job {
+      return jobs.buildWorkerJob({
+        name: 'fac-123-build-2',
+        image: 'busybox:1.37',
+        command: ['sh', '-c', 'echo hi'],
+        env: { OVERRIDE: 'run', ADDED: 'run' },
+        labels: { [Labels.STATION]: 'build', [Labels.MANAGED_BY]: 'someone-else' },
+        ttlSecondsAfterFinished: 3600,
+      });
+    }
+
+    it('should set name, namespace and labels on top of the template', function () {
+      expect(build().metadata).toEqual({
+        name: 'fac-123-build-2',
+        namespace: NAMESPACE,
+        annotations: { note: 'from-template' },
+        labels: { team: 'forge', [Labels.STATION]: 'build', [Labels.MANAGED_BY]: MANAGED_BY },
+      });
+      expect(build().spec?.template.metadata?.labels).toEqual({
+        tier: 'worker',
+        [Labels.STATION]: 'build',
+        [Labels.MANAGED_BY]: MANAGED_BY,
+      });
+    });
+
+    it('should enforce the safety fields whatever the template says', function () {
+      const built: V1Job = build();
+
+      expect(built.spec).toMatchObject({
+        backoffLimit: 0,
+        parallelism: 1,
+        completions: 1,
+        suspend: false,
+        ttlSecondsAfterFinished: 3600,
+      });
+      expect(built.spec).not.toHaveProperty('selector');
+      expect(built.spec).not.toHaveProperty('manualSelector');
+      expect(built.spec?.template.spec).toMatchObject({
+        restartPolicy: 'Never',
+        automountServiceAccountToken: false,
+      });
+    });
+
+    it('should keep the template pod settings and fill the worker container', function () {
+      const podSpec = build().spec?.template.spec;
+
+      expect(podSpec?.nodeSelector).toEqual({ pool: 'workers' });
+      expect(podSpec?.containers).toEqual([
+        {
+          name: 'worker',
+          image: 'busybox:1.37',
+          command: ['sh', '-c', 'echo hi'],
+          resources: { limits: { memory: '1Gi' } },
+          env: [
+            { name: 'KEEP', value: 'template' },
+            { name: 'OVERRIDE', value: 'run' },
+            { name: 'ADDED', value: 'run' },
+          ],
+        },
+        { name: 'sidecar', image: 'proxy:1' },
+      ]);
+    });
+
+    it('should not change the template between builds', function () {
+      build();
+
+      expect(TEMPLATE.spec?.backoffLimit).toBe(6);
+      expect(TEMPLATE.spec?.template.spec?.containers[0].image).toBe('placeholder');
+    });
+
+    it('should add a worker container when the template has none', function () {
+      const bare = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: { template: { spec: { containers: [] } } },
+        }),
+      );
+
+      expect(
+        bare.buildWorkerJob({ name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 }).spec
+          ?.template.spec?.containers,
+      ).toEqual([{ name: 'worker', image: 'busybox' }]);
+    });
+
+    it('should keep a template env var whose name is an Object.prototype key', function () {
+      const proto = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: {
+            template: {
+              spec: {
+                containers: [{ name: 'worker', env: [{ name: 'constructor', value: 'template' }] }],
+              },
+            },
+          },
+        }),
+      );
+
+      expect(
+        proto.buildWorkerJob({
+          name: 'a',
+          image: 'busybox',
+          env: { ADDED: 'run' },
+          ttlSecondsAfterFinished: 60,
+        }).spec?.template.spec?.containers[0].env,
+      ).toEqual([
+        { name: 'constructor', value: 'template' },
+        { name: 'ADDED', value: 'run' },
+      ]);
+    });
+
+    it('should read the template again for every Job', function () {
+      const readTemplate = vi
+        .fn<() => V1Job>()
+        .mockReturnValueOnce(TEMPLATE)
+        .mockReturnValueOnce({
+          ...TEMPLATE,
+          spec: { ...TEMPLATE.spec!, activeDeadlineSeconds: 900 },
+        });
+      const live = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        readTemplate,
+      );
+      const spec = { name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 };
+
+      expect(live.buildWorkerJob(spec).spec?.activeDeadlineSeconds).toBeUndefined();
+      expect(live.buildWorkerJob(spec).spec?.activeDeadlineSeconds).toBe(900);
+      expect(readTemplate).toHaveBeenCalledTimes(2);
+    });
+
+    it('should make no Job when the template cannot be read', function () {
+      const broken = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => {
+          throw new Error('Cannot read the worker Job template');
+        },
+      );
+
+      expect(() =>
+        broken.buildWorkerJob({ name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 }),
+      ).toThrow('Cannot read');
+    });
+  });
+
+  describe('create', function () {
+    it('should create the Job in the configured namespace', async function () {
+      const body: V1Job = job('a');
+      api.createNamespacedJob.mockResolvedValue(body);
+
+      await expect(jobs.create(body)).resolves.toBe(body);
+      expect(api.createNamespacedJob).toHaveBeenCalledWith({ namespace: NAMESPACE, body });
+    });
+
+    it('should turn a 409 into a ConflictError', async function () {
+      api.createNamespacedJob.mockRejectedValue(apiError(409));
+
+      await expect(jobs.create(job('a'))).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it('should rethrow other errors', async function () {
+      api.createNamespacedJob.mockRejectedValue(apiError(403));
+
+      await expect(jobs.create(job('a'))).rejects.toBeInstanceOf(ApiException);
+    });
+  });
+
+  describe('get', function () {
+    it('should return undefined on 404', async function () {
+      api.readNamespacedJob.mockRejectedValue(apiError(404));
+
+      await expect(jobs.get('missing')).resolves.toBeUndefined();
+    });
+  });
+
+  describe('delete', function () {
+    it('should delete with background propagation so the pods go too', async function () {
+      api.deleteNamespacedJob.mockResolvedValue({});
+
+      await expect(jobs.delete('a')).resolves.toBe(true);
+      expect(api.deleteNamespacedJob).toHaveBeenCalledWith({
+        name: 'a',
+        namespace: NAMESPACE,
+        propagationPolicy: 'Background',
+      });
+    });
+
+    it('should return false on 404', async function () {
+      api.deleteNamespacedJob.mockRejectedValue(apiError(404));
+
+      await expect(jobs.delete('a')).resolves.toBe(false);
+    });
+  });
+
+  describe('countRunning', function () {
+    it('should count managed Jobs that are neither Complete nor Failed', async function () {
+      api.listNamespacedJob.mockResolvedValue({
+        items: [
+          job('pending'),
+          job('active', [{ type: 'SuspensionPolicy', status: 'True' }]),
+          job('complete', [{ type: 'Complete', status: 'True' }]),
+          job('failed', [{ type: 'Failed', status: 'True' }]),
+          job('not-yet-failed', [{ type: 'Failed', status: 'False' }]),
+        ],
+      });
+
+      await expect(jobs.countRunning()).resolves.toBe(3);
+      expect(api.listNamespacedJob).toHaveBeenCalledWith({
+        namespace: NAMESPACE,
+        labelSelector: `forge.example.com/managed-by=${MANAGED_BY}`,
+      });
+    });
+  });
+});
+
+describe('isJobRunning', function () {
+  it('should treat a Job being deleted as not running', function () {
+    const deleting: V1Job = { metadata: { name: 'a', deletionTimestamp: new Date() } };
+
+    expect(isJobRunning(deleting)).toBe(false);
+  });
+});

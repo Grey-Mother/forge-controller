@@ -1,6 +1,7 @@
 import { InputValidationError } from 'openapi-validator-middleware';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import { Context, Middleware, Next } from 'koa';
+import { toAppError } from '../integrations/k8s/k8s.errors';
 import { AppError } from '../helpers/errors';
 import { logger } from '../helpers/logger';
 
@@ -17,7 +18,9 @@ function statusOf(err: unknown): number {
 }
 
 // Serialize a caught error onto the response. Client-safe body only — never the stack/detail.
-function respondWithError(ctx: Context, err: unknown): void {
+function respondWithError(ctx: Context, caught: unknown): void {
+  const err: unknown = toAppError(caught) ?? caught;
+
   if (err instanceof InputValidationError) {
     const { errors } = err;
     ctx.status = HttpStatusCodes.BAD_REQUEST;

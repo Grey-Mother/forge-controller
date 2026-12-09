@@ -22,6 +22,7 @@ coverage/
 npm-cache
 
 # Environment variables
+local/kind.kubeconfig
 .env
 .env.*
 env.yaml
