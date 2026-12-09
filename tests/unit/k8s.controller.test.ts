@@ -62,6 +62,8 @@ describe('K8sController', function () {
     });
     expect(ctx.status).toBe(HttpStatusCodes.CREATED);
     expect(ctx.body).toMatchObject({ name: 'fac-1-build-1', running: true });
+    expect(ctx.set).toHaveBeenCalledWith('X-RateLimit-Limit', '2');
+    expect(ctx.set).toHaveBeenCalledWith('X-RateLimit-Remaining', '1');
   });
 
   it('should refuse with 429 and Retry-After when max_workers Jobs are running', async function () {
@@ -70,6 +72,8 @@ describe('K8sController', function () {
 
     await expect(controller.createJob(ctx)).rejects.toBeInstanceOf(TooManyRequestsError);
     expect(ctx.set).toHaveBeenCalledWith('Retry-After', '15');
+    expect(ctx.set).toHaveBeenCalledWith('X-RateLimit-Limit', '2');
+    expect(ctx.set).toHaveBeenCalledWith('X-RateLimit-Remaining', '0');
     expect(jobs.create).not.toHaveBeenCalled();
   });
 

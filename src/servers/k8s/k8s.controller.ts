@@ -62,6 +62,8 @@ export class K8sController {
     const input = parseInput(createJobSchema, ctx.request.body);
     const decision: CapacityDecision = await this.capacity.check();
 
+    setCapacityHeaders(ctx, decision);
+
     // Same rule as the admission loop: never create a Job that cannot run right away.
     if (!decision.admitted) {
       ctx.set('Retry-After', String(Math.ceil(this.capacity.retryIntervalMs / 1000)));
@@ -112,4 +114,14 @@ export class K8sController {
     ctx.body = toPodSummary(pod);
     ctx.status = HttpStatusCodes.OK;
   }
+}
+
+/*
+  The worker cap as rate-limit headers, on the 201 and the 429 alike, so a client sees how close it
+  is before it is refused. There is no X-RateLimit-Reset: max_workers caps concurrent Jobs, not
+  requests per window, so no time resets it; the 429's Retry-After says when to try again.
+ */
+function setCapacityHeaders(ctx: Context, { running, maxWorkers }: CapacityDecision): void {
+  ctx.set('X-RateLimit-Limit', String(maxWorkers));
+  ctx.set('X-RateLimit-Remaining', String(Math.max(0, maxWorkers - running)));
 }
