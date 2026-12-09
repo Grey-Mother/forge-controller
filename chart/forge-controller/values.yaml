@@ -1,7 +1,10 @@
 # Values for the forge-controller chart.
 #
-# Prerequisite: a Kafka cluster the controller can reach. The chart does not install one.
-# Set kafka.brokers; the chart refuses to install without it.
+# Prerequisites. The chart installs neither:
+#   - A Kafka cluster the controller can reach. Set kafka.brokers; the chart refuses to install
+#     without it.
+#   - The ConfigMap with the Job template, in the release's namespace (see jobs.templateConfigMap).
+#     The controller pod cannot start without it.
 
 # Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
 # for all its charts. A chart's own value wins when both are set.
@@ -35,6 +38,38 @@ kafka:
   groupId: forge-controller
   sessionTimeoutMs: 30000
   heartbeatIntervalMs: 10000
+
+runner:
+  # A Job is created only while fewer than this many of the controller's Jobs run. 0 creates
+  # none (a pause).
+  maxWorkers: 10
+  # How long a request waits before the controller counts the running Jobs again.
+  retryIntervalMs: 15000
+
+# The Jobs the controller creates. They run in the release's namespace.
+jobs:
+  # ConfigMap, in the release's namespace, with the Job template every Job starts from. The
+  # default is the one the Grey-Mother agent chart publishes. The controller reads it again for
+  # every Job, so a change to the ConfigMap needs no restart.
+  templateConfigMap: agent-job-template
+  # The key of that ConfigMap that holds the template, a batch/v1 Job manifest.
+  templateKey: job.yaml
+  # Kubernetes deletes a finished Job and its pod after this long. Replaces the template's own value.
+  ttlSecondsAfterFinished: 3600
+  # The controller labels its Jobs <labelPrefix>/managed-by: <managedBy> and counts the running
+  # ones by that label. After a change here, Jobs created before it are no longer counted.
+  labelPrefix: forge
+  managedBy: runner-controller
+
+debugRoutes:
+  # true: also serve /v1/k8s/*, which lists, creates and deletes Jobs directly, without the
+  # controller's checks. For test clusters only.
+  enabled: false
+
+rbac:
+  # Create the Role and RoleBinding that let the controller manage Jobs in the release's
+  # namespace. false: bind a Role with the same rules to the ServiceAccount yourself.
+  create: true
 
 # What happens when the pod is asked to stop.
 shutdown:

@@ -1,0 +1,35 @@
+{{- if .Values.rbac.create }}
+# What the controller may do, in the release's namespace only. There is no cluster-wide role.
+# The same rules as deploy/rbac.yaml, which local kind clusters use; change both together.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "forge-controller.fullname" . }}
+  labels:
+    {{- include "forge-controller.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "forge-controller.fullname" . }}
+  labels:
+    {{- include "forge-controller.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "forge-controller.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "forge-controller.fullname" . }}
+{{- end }}

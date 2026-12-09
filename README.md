@@ -19,11 +19,17 @@ envalid, Pino logging, OpenAPI request validation, Prometheus metrics and gracef
 ## Deploying with Helm
 
 The chart in `chart/forge-controller` installs the controller on Kubernetes: a Deployment, a
-Service for `/health` and `/metrics`, and a ServiceAccount.
+Service for `/health` and `/metrics`, and a ServiceAccount with the Role that lets it manage Jobs
+in the release's namespace. The Jobs it creates run in that namespace too.
 
-**Prerequisite: Kafka.** The chart does not install it. Give the chart the broker addresses; it
-refuses to install without them. The controller connects to Kafka without TLS and without
-authentication.
+The chart installs neither of its two prerequisites:
+
+- **Kafka.** Give the chart the broker addresses; it refuses to install without them. The
+  controller connects to Kafka without TLS and without authentication.
+- **The Job template.** A ConfigMap in the release's namespace whose key `job.yaml` holds the
+  `batch/v1` Job every Job starts from. The default name is `agent-job-template`, the ConfigMap
+  the Grey-Mother agent chart publishes. Until it exists, the controller pod waits in
+  `ContainerCreating`.
 
 ```bash
 helm install forge-controller oci://ghcr.io/grey-mother/charts/forge-controller \
@@ -43,19 +49,26 @@ helm install forge-controller ./chart/forge-controller --namespace grey-mother \
 The settings you are most likely to change. All of them, with their defaults, are in
 [chart/forge-controller/values.yaml](chart/forge-controller/values.yaml).
 
-| Value                                    | Default                 | What it sets                                                           |
-| ---------------------------------------- | ----------------------- | ---------------------------------------------------------------------- |
-| `kafka.brokers`                          | none, required          | Broker addresses (`host:port`): a list, or one comma-separated string. |
-| `global.kafka.brokers`                   | none                    | The same, set once for every Grey-Mother chart by an umbrella chart.   |
-| `kafka.groupId`                          | `forge-controller`      | Prefix of the consumer group IDs (`KAFKA_BASE_GROUP_ID`).              |
-| `logLevel`                               | `info`                  | `LOG_LEVEL`.                                                           |
-| `replicaCount`                           | `1`                     | Number of controller pods.                                             |
-| `shutdown.delayMs`, `shutdown.timeoutMs` | `5000`, `30000`         | `SERVER_SHUTDOWN_DELAY` and `SERVER_SHUTDOWN_TIMEOUT`.                 |
-| `exitOnProcessError`                     | `false`                 | `EXIT_ON_PROCESS_ERROR`.                                               |
-| `extraEnv`                               | `[]`                    | More environment variables, as Kubernetes `env` entries.               |
-| `resources`                              | 50m CPU, 128Mi to 256Mi | The container's requests and limits.                                   |
+| Value                                         | Default                          | What it sets                                                                        |
+| --------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------- |
+| `kafka.brokers`                               | none, required                   | Broker addresses (`host:port`): a list, or one comma-separated string.              |
+| `global.kafka.brokers`                        | none                             | The same, set once for every Grey-Mother chart by an umbrella chart.                |
+| `kafka.groupId`                               | `forge-controller`               | Prefix of the consumer group IDs (`KAFKA_BASE_GROUP_ID`).                           |
+| `logLevel`                                    | `info`                           | `LOG_LEVEL`.                                                                        |
+| `replicaCount`                                | `1`                              | Number of controller pods.                                                          |
+| `jobs.templateConfigMap`, `jobs.templateKey`  | `agent-job-template`, `job.yaml` | Where the Job template is read from.                                                |
+| `jobs.ttlSecondsAfterFinished`                | `3600`                           | `K8S_JOB_TTL_AFTER_FINISHED_SECONDS`. Replaces the template's own value.            |
+| `runner.maxWorkers`, `runner.retryIntervalMs` | `10`, `15000`                    | `RUNNER_MAX_WORKERS` and `RUNNER_RETRY_INTERVAL_MS`.                                |
+| `debugRoutes.enabled`                         | `false`                          | `ENABLE_DEBUG_ROUTES`. For test clusters only.                                      |
+| `rbac.create`                                 | `true`                           | Create the Role and RoleBinding. `false`: bind a Role with the same rules yourself. |
+| `shutdown.delayMs`, `shutdown.timeoutMs`      | `5000`, `30000`                  | `SERVER_SHUTDOWN_DELAY` and `SERVER_SHUTDOWN_TIMEOUT`.                              |
+| `exitOnProcessError`                          | `false`                          | `EXIT_ON_PROCESS_ERROR`.                                                            |
+| `extraEnv`                                    | `[]`                             | More environment variables, as Kubernetes `env` entries.                            |
+| `resources`                                   | 50m CPU, 128Mi to 256Mi          | The container's requests and limits.                                                |
 
-The pod runs as a non-root user with a read-only file system and no Kubernetes API token.
+The pod runs as a non-root user with a read-only file system. Its Kubernetes API token is
+limited by the Role in `chart/forge-controller/templates/rbac.yaml` to Jobs, pods and events in
+the release's namespace.
 
 **When you add a variable to `src/helpers/env.ts`, add it to
 `chart/forge-controller/templates/deployment.yaml` in the same pull request.** Every variable is
