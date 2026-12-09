@@ -1,0 +1,73 @@
+# Values for the forge-controller chart.
+#
+# Prerequisite: a Kafka cluster the controller can reach. The chart does not install one.
+# Set kafka.brokers; the chart refuses to install without it.
+
+# Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
+# for all its charts. A chart's own value wins when both are set.
+global:
+  kafka:
+    brokers: []
+
+image:
+  repository: ghcr.io/grey-mother/forge-controller/tags
+  # Default: the chart's appVersion, which is the tag of the image released with this chart.
+  tag: ''
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Resources are named <release>-forge-controller, or just <release> when the release name
+# already contains "forge-controller". fullnameOverride sets the name outright.
+nameOverride: ''
+fullnameOverride: ''
+
+# Replicas share the Kafka consumer group, so each request is taken by one of them.
+replicaCount: 1
+
+# trace, debug, info, warn, error or fatal.
+logLevel: info
+
+kafka:
+  # Required, here or in global.kafka.brokers. Broker addresses as host:port.
+  # The controller connects without TLS and without authentication.
+  brokers: []
+  # Prefix of the controller's consumer group IDs.
+  groupId: forge-controller
+  sessionTimeoutMs: 30000
+  heartbeatIntervalMs: 10000
+
+# What happens when the pod is asked to stop.
+shutdown:
+  # Keep serving this long first, so the cluster can stop sending requests to the pod.
+  delayMs: 5000
+  # Then wait this long for open requests before the process is stopped anyway.
+  timeoutMs: 30000
+
+# true: exit on an unhandled promise rejection or uncaught exception, so Kubernetes restarts the
+# pod with clean state. false: log it at level fatal and keep running.
+exitOnProcessError: false
+
+# More environment variables for the container: a list of Kubernetes env entries. Do not repeat
+# a name the chart already sets (see templates/deployment.yaml).
+extraEnv: []
+
+service:
+  # /health and /metrics (Prometheus) are served here.
+  port: 3000
+
+serviceAccount:
+  # false: use the existing ServiceAccount named below.
+  create: true
+  # Default: the name of the release's resources.
+  name: ''
+  annotations: {}
+
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 256Mi }
+
+podLabels: {}
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

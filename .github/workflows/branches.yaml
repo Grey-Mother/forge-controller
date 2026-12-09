@@ -75,6 +75,37 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm unit-tests
 
+  chart:
+    name: chart:lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - run: helm lint chart/forge-controller --strict --set kafka.brokers=kafka:9092
+      - name: Renders with the required values, as its own release and inside another one
+        run: |
+          helm template forge-controller chart/forge-controller --set kafka.brokers=kafka:9092 > /dev/null
+          helm template grey-mother chart/forge-controller --set 'global.kafka.brokers={a:9092,b:9092}' > /dev/null
+      # Every variable in env.ts is required, so one the chart does not set stops the pod at startup.
+      - name: Sets every variable the controller requires
+        run: |
+          helm template forge-controller chart/forge-controller --set kafka.brokers=kafka:9092 > rendered.yaml
+          missing=0
+          for name in $(grep -oE '^  [A-Z][A-Z0-9_]*:' src/helpers/env.ts | tr -d ' :'); do
+            if ! grep -Eq "name: $name(,|$)" rendered.yaml; then
+              echo "::error::$name is required by src/helpers/env.ts, but chart/forge-controller does not set it."
+              missing=1
+            fi
+          done
+          exit $missing
+      - name: Refuses to render without Kafka brokers
+        run: |
+          if helm template forge-controller chart/forge-controller > /dev/null 2>&1; then
+            echo "::error::The chart rendered without kafka.brokers; it must fail."
+            exit 1
+          fi
+
   # Image names follow the reusable backend CI: <repo>/main:main, <repo>/branches:<branch-slug>.
   # tags.yaml adds <repo>/tags:<version>.
   # Each architecture builds on its own native runner and pushes by digest (no tag);

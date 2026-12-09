@@ -16,6 +16,54 @@ envalid, Pino logging, OpenAPI request validation, Prometheus metrics and gracef
 - `GET /health`: Simple health endpoint
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
+## Deploying with Helm
+
+The chart in `chart/forge-controller` installs the controller on Kubernetes: a Deployment, a
+Service for `/health` and `/metrics`, and a ServiceAccount.
+
+**Prerequisite: Kafka.** The chart does not install it. Give the chart the broker addresses; it
+refuses to install without them. The controller connects to Kafka without TLS and without
+authentication.
+
+```bash
+helm install forge-controller oci://ghcr.io/grey-mother/charts/forge-controller \
+  --namespace grey-mother --create-namespace \
+  --set kafka.brokers=my-kafka.kafka.svc:9092
+```
+
+To install from a clone, name an image yourself. The chart's default is the image of its own
+release, and a clone has no release:
+
+```bash
+helm install forge-controller ./chart/forge-controller --namespace grey-mother \
+  --set image.repository=ghcr.io/grey-mother/forge-controller/main --set image.tag=main \
+  --set kafka.brokers=my-kafka.kafka.svc:9092
+```
+
+The settings you are most likely to change. All of them, with their defaults, are in
+[chart/forge-controller/values.yaml](chart/forge-controller/values.yaml).
+
+| Value                                    | Default                 | What it sets                                                           |
+| ---------------------------------------- | ----------------------- | ---------------------------------------------------------------------- |
+| `kafka.brokers`                          | none, required          | Broker addresses (`host:port`): a list, or one comma-separated string. |
+| `global.kafka.brokers`                   | none                    | The same, set once for every Grey-Mother chart by an umbrella chart.   |
+| `kafka.groupId`                          | `forge-controller`      | Prefix of the consumer group IDs (`KAFKA_BASE_GROUP_ID`).              |
+| `logLevel`                               | `info`                  | `LOG_LEVEL`.                                                           |
+| `replicaCount`                           | `1`                     | Number of controller pods.                                             |
+| `shutdown.delayMs`, `shutdown.timeoutMs` | `5000`, `30000`         | `SERVER_SHUTDOWN_DELAY` and `SERVER_SHUTDOWN_TIMEOUT`.                 |
+| `exitOnProcessError`                     | `false`                 | `EXIT_ON_PROCESS_ERROR`.                                               |
+| `extraEnv`                               | `[]`                    | More environment variables, as Kubernetes `env` entries.               |
+| `resources`                              | 50m CPU, 128Mi to 256Mi | The container's requests and limits.                                   |
+
+The pod runs as a non-root user with a read-only file system and no Kubernetes API token.
+
+**When you add a variable to `src/helpers/env.ts`, add it to
+`chart/forge-controller/templates/deployment.yaml` in the same pull request.** Every variable is
+required, so a pod started without one exits at once. CI checks this (`chart:lint`).
+
+A release publishes the chart with the release's version, next to the image
+(see `.github/workflows/tags.yaml`).
+
 ## Environment variables
 
 Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
@@ -207,5 +255,6 @@ src/
   servers/
     health/              # /health
   docs/swagger.yaml      # OpenAPI spec
+chart/forge-controller/  # Helm chart
 loadEnv.sh               # .env generator (with setv)
 ```

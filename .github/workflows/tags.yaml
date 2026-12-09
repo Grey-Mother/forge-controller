@@ -42,3 +42,14 @@ jobs:
         run: |
           REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker buildx imagetools create -t "$REPO/tags:$GIT_TAG" "$REPO/main:main"
+      # After the image, so a published chart never names an image that does not exist. The chart
+      # gets the release's version; its appVersion is the image tag, which is its default image.
+      - uses: azure/setup-helm@v5
+      - name: Publish the chart
+        env:
+          VERSION: ${{ steps.semantic.outputs.new_release_version }}
+          GIT_TAG: ${{ steps.semantic.outputs.new_release_git_tag }}
+        run: |
+          helm package chart/forge-controller --version "$VERSION" --app-version "$GIT_TAG"
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "forge-controller-$VERSION.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"

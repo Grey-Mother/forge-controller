@@ -1,0 +1,88 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "forge-controller.fullname" . }}
+  labels:
+    {{- include "forge-controller.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "forge-controller.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "forge-controller.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "forge-controller.serviceAccountName" . }}
+      # The controller does not call the Kubernetes API, so it gets no token for it.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ include "forge-controller.terminationGracePeriodSeconds" . }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # the "node" user of the image
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: forge-controller
+          image: {{ include "forge-controller.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: http, containerPort: 3000 }
+          # The controller requires every variable below and does not start when one is missing.
+          env:
+            - { name: APP_NAME, value: {{ include "forge-controller.name" . | quote }} }
+            - { name: CLUSTER, value: "production" }
+            - { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
+            - { name: PORT, value: "3000" }
+            - { name: HTTP_TIMEOUT, value: "30000" }
+            - { name: SERVER_KEEP_ALIVE_TIMEOUT, value: "60000" }
+            - { name: SERVER_SHUTDOWN_DELAY, value: {{ int64 .Values.shutdown.delayMs | quote }} }
+            - { name: SERVER_SHUTDOWN_TIMEOUT, value: {{ int64 .Values.shutdown.timeoutMs | quote }} }
+            - { name: EXIT_ON_PROCESS_ERROR, value: {{ .Values.exitOnProcessError | quote }} }
+            - { name: KAFKA_HOST, value: {{ include "forge-controller.kafkaBrokers" . | quote }} }
+            - { name: KAFKA_ACKS, value: "1" }
+            - { name: KAFKA_BASE_GROUP_ID, value: {{ .Values.kafka.groupId | quote }} }
+            - { name: KAFKA_SESSION_TIMEOUT, value: {{ int64 .Values.kafka.sessionTimeoutMs | quote }} }
+            - { name: KAFKA_IDLE_HEARTBEAT_INTERVAL, value: {{ int64 .Values.kafka.heartbeatIntervalMs | quote }} }
+            - { name: KAFKAJS_NO_PARTITIONER_WARNING, value: "1" }
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

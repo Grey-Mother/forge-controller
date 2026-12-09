@@ -1,0 +1,12 @@
+forge-controller runs as Deployment "{{ include "forge-controller.fullname" . }}" in namespace {{ .Release.Namespace }}.
+Image:         {{ include "forge-controller.image" . }}
+Kafka brokers: {{ include "forge-controller.kafkaBrokers" . }}
+
+Check that it started:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "forge-controller.fullname" . }}
+  kubectl -n {{ .Release.Namespace }} logs deployment/{{ include "forge-controller.fullname" . }}
+
+Health and Prometheus metrics, from your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "forge-controller.fullname" . }} {{ .Values.service.port }}
+  curl http://localhost:{{ .Values.service.port }}/health
+  curl http://localhost:{{ .Values.service.port }}/metrics
