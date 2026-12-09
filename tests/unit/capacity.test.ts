@@ -50,17 +50,15 @@ describe('CapacityGate', function () {
         // While sleeping, the request is reported as waiting on the global limit.
         expect(await metricValue('forge_runner_waiting', { blocked_by: 'global' })).toBe(1);
       });
-      const onWait = vi.fn();
       const gate = new CapacityGate({ countRunning }, config, sleep);
 
-      await expect(gate.waitForCapacity({ onWait })).resolves.toMatchObject({
+      await expect(gate.waitForCapacity()).resolves.toMatchObject({
         admitted: true,
         running: 1,
       });
       expect(countRunning).toHaveBeenCalledTimes(3);
       expect(sleep).toHaveBeenCalledTimes(2);
       expect(sleep).toHaveBeenCalledWith(15_000, undefined);
-      expect(onWait).toHaveBeenCalledTimes(2);
       expect(await metricValue('forge_runner_waiting', { blocked_by: 'global' })).toBe(0);
     });
 
@@ -152,6 +150,87 @@ describe('CapacityGate', function () {
       await expect(gate.waitForCapacity()).resolves.toMatchObject({ admitted: true });
       expect(Date.now() - started).toBeGreaterThanOrEqual(45);
       expect(countRunning).toHaveBeenCalledTimes(2);
+    });
+
+    describe('heartbeat', function () {
+      // vi's fake timers patch the global setTimeout, not timers/promises: sleep on the global one.
+      const fakeSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, ms);
+
+          signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          });
+        });
+
+      afterEach(function () {
+        vi.useRealTimers();
+      });
+
+      it('should heartbeat on its own timer through a retry_interval longer than the session', async function () {
+        vi.useFakeTimers();
+        const countRunning = vi.fn().mockResolvedValueOnce(2).mockResolvedValue(0);
+        const heartbeat = vi.fn();
+        const gate = new CapacityGate({ countRunning }, config, fakeSleep);
+
+        const wait = gate.waitForCapacity({ heartbeat, heartbeatIntervalMs: 1000 });
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        await expect(wait).resolves.toMatchObject({ admitted: true });
+        expect(heartbeat).toHaveBeenCalledTimes(15);
+
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(heartbeat).toHaveBeenCalledTimes(15);
+      });
+
+      it('should keep heartbeating while the count fails', async function () {
+        vi.useFakeTimers();
+        const countRunning = vi
+          .fn()
+          .mockRejectedValueOnce(new Error('API down'))
+          .mockResolvedValue(0);
+        const heartbeat = vi.fn();
+        const gate = new CapacityGate({ countRunning }, config, fakeSleep);
+
+        const wait = gate.waitForCapacity({ heartbeat });
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        await expect(wait).resolves.toMatchObject({ admitted: true });
+        expect(heartbeat).toHaveBeenCalledTimes(15);
+      });
+
+      it('should keep going when a heartbeat rejects', async function () {
+        vi.useFakeTimers();
+        const countRunning = vi.fn().mockResolvedValueOnce(2).mockResolvedValue(0);
+        const heartbeat = vi
+          .fn()
+          .mockRejectedValueOnce(new Error('rebalancing'))
+          .mockResolvedValue(undefined);
+        const gate = new CapacityGate({ countRunning }, config, fakeSleep);
+
+        const wait = gate.waitForCapacity({ heartbeat });
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        await expect(wait).resolves.toMatchObject({ admitted: true });
+        expect(heartbeat).toHaveBeenCalledTimes(15);
+      });
+
+      it('should stop heartbeating when aborted', async function () {
+        vi.useFakeTimers();
+        const controller = new AbortController();
+        const heartbeat = vi.fn();
+        const gate = new CapacityGate({ countRunning: async () => 5 }, config, fakeSleep);
+
+        const wait = gate.waitForCapacity({ signal: controller.signal, heartbeat });
+        const rejected = expect(wait).rejects.toThrow();
+
+        await vi.advanceTimersByTimeAsync(3000);
+        controller.abort();
+        await rejected;
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(heartbeat).toHaveBeenCalledTimes(3);
+      });
     });
   });
 });

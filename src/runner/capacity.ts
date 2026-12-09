@@ -23,9 +23,17 @@ export interface CapacityDecision {
 export interface WaitOptions {
   // Aborts the wait (shutdown, rebalance). The pending sleep rejects with an AbortError.
   signal?: AbortSignal;
-  // Runs before every sleep, e.g. to heartbeat Kafka so the held message is not redelivered.
-  onWait?: (decision: CapacityDecision) => Promise<void> | void;
+  /*
+    Called every heartbeatIntervalMs for the whole wait, e.g. the Kafka payload.heartbeat(), so the
+    consumer stays in its group while it holds the message. It runs on its own timer, not once per
+    retry: retry_interval (15s) is longer than the Kafka session timeout (9s), and a failed count
+    must heartbeat too. A rejected heartbeat is logged and the timer keeps going.
+   */
+  heartbeat?: () => Promise<void> | void;
+  heartbeatIntervalMs?: number;
 }
+
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 1000;
 
 /**
  * The capacity check from the design: a Job is created only when the running worker Jobs are
@@ -61,8 +69,15 @@ export class CapacityGate {
    * Checks, and while there is no room sleeps retry_interval and checks again. Resolves with the
    * admitting decision. A failed count also waits: no Job is created without an answer.
    */
-  async waitForCapacity({ signal, onWait }: WaitOptions = {}): Promise<CapacityDecision> {
+  async waitForCapacity({
+    signal,
+    heartbeat,
+    heartbeatIntervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS,
+  }: WaitOptions = {}): Promise<CapacityDecision> {
     const endTimer = admissionWaitHistogram.startTimer();
+    const heartbeatTimer: NodeJS.Timeout | undefined = heartbeat
+      ? setInterval(() => void beat(heartbeat), heartbeatIntervalMs)
+      : undefined;
     let blockedBy: BlockedBy | undefined;
 
     try {
@@ -89,12 +104,12 @@ export class CapacityGate {
 
         if (decision) {
           logger.info(decision, `No capacity; retrying in ${this.config.retryIntervalMs}ms`);
-          await onWait?.(decision);
         }
 
         await this.sleepFn(this.config.retryIntervalMs, signal);
       }
     } finally {
+      clearInterval(heartbeatTimer);
       if (blockedBy) waitingGauge.dec({ blocked_by: blockedBy });
     }
   }
@@ -107,5 +122,14 @@ export class CapacityGate {
 
       return undefined;
     }
+  }
+}
+
+// A heartbeat rejects routinely (e.g. mid-rebalance) and kafkajs recovers on its own: warn, don't throw.
+async function beat(heartbeat: () => Promise<void> | void): Promise<void> {
+  try {
+    await heartbeat();
+  } catch (err) {
+    logger.warn({ err }, 'Heartbeat while waiting for capacity failed');
   }
 }
