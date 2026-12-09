@@ -56,7 +56,14 @@ const HEARTBEAT_MS = 3_000;
 // The handler ticks at a third of the heartbeat interval; kafkajs throttles to the interval itself.
 const TICK_MS = 1_000;
 const CONFIG = { heartbeatIntervalMs: HEARTBEAT_MS, sessionTimeoutMs: 9_000 };
-const valid = { ticket: 'FAC-123', station: 'build', attempt: 1 };
+const valid = {
+  run_id: '3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44',
+  ticket_id: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
+  ticket_key: 'GM-42',
+  station: 'build',
+  attempt: 1,
+  repositories: ['grey-mother/forge', 'grey-mother/agent'],
+};
 
 function payload(value: unknown, heartbeat = vi.fn().mockResolvedValue(undefined)) {
   const raw: Buffer | null =
@@ -156,7 +163,7 @@ describe('StationRequestedHandler', function () {
     await expect(handler.handle(payload(valid))).rejects.toBe(err);
     expect(commit).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ ticket: 'FAC-123', offset: '41', err }),
+      expect.objectContaining({ ticket: 'GM-42', offset: '41', err }),
       'Flow failed; offset not committed',
     );
   });
@@ -199,7 +206,7 @@ describe('StationRequestedHandler', function () {
 
     expect(control.signal?.aborted).toBe(false);
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ ticket: 'FAC-123' }),
+      expect.objectContaining({ ticket: 'GM-42' }),
       'Heartbeat failed while the flow waits',
     );
 
@@ -229,7 +236,7 @@ describe('StationRequestedHandler', function () {
     await outcome;
     expect(commit).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(
-      expect.objectContaining({ ticket: 'FAC-123' }),
+      expect.objectContaining({ ticket: 'GM-42' }),
       'Flow stopped before it finished; offset not committed',
     );
   });
@@ -253,7 +260,7 @@ describe('StationRequestedHandler', function () {
     await outcome;
     expect(commit).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ ticket: 'FAC-123' }),
+      expect.objectContaining({ ticket: 'GM-42' }),
       'No heartbeat for a whole session; stopping the flow',
     );
   });

@@ -83,7 +83,7 @@ export class StationRequestedHandler {
       return;
     }
 
-    const { ticket, station, attempt } = parsed.data;
+    const { run_id: runId, ticket_key: ticket, station, attempt } = parsed.data;
     const requestId = `${topic}-${partition}-${message.offset}`;
     const lostPartition: AbortController = new AbortController();
     const signal: AbortSignal = AbortSignal.any([this.stopping.signal, lostPartition.signal]);
@@ -142,7 +142,10 @@ export class StationRequestedHandler {
 
     // kafkajs skips a commit silently once it is stopping; the message is then redelivered.
     await this.commit(topic, partition, message.offset);
-    logger.info({ ...log, ticket, station, attempt }, 'station.requested offset commit sent');
+    logger.info(
+      { ...log, runId, ticket, station, attempt },
+      'station.requested offset commit sent',
+    );
   }
 }
 

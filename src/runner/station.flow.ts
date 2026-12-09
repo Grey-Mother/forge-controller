@@ -26,14 +26,14 @@ function untilAborted(signal: AbortSignal): Promise<never> {
  * forge_runner_waiting{blocked_by="job_creation"}.
  */
 export function createStationFlow(ticketCheck: Pick<TicketCheck, 'waitForTicket'>): StationFlow {
-  return async ({ ticket, station, attempt }, { requestId, signal }) => {
+  return async ({ run_id: runId, ticket_key: ticket, station, attempt }, { requestId, signal }) => {
     const lookup = await ticketCheck.waitForTicket({ ticket, requestId }, { signal });
 
     // not_found or invalid: TicketCheck logged (and counted) it; the message ends here.
     if (lookup !== 'found') return;
 
     logger.warn(
-      { ticket, station, attempt, requestId },
+      { runId, ticket, station, attempt, requestId },
       'Ticket found, but Job creation is not built yet (GM-016); holding the message uncommitted',
     );
 

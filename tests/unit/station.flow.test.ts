@@ -9,7 +9,14 @@ const { logger } = vi.hoisted(() => ({
 
 vi.mock('../../src/helpers/logger', () => ({ logger }));
 
-const message = { ticket: 'FAC-123', station: 'build', attempt: 1 };
+const message = {
+  run_id: '3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44',
+  ticket_id: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
+  ticket_key: 'GM-42',
+  station: 'build',
+  attempt: 1,
+  repositories: ['grey-mother/forge', 'grey-mother/agent'],
+};
 const requestId = 'forge.station.requested-0-42';
 
 async function holding(): Promise<number> {
@@ -32,7 +39,7 @@ describe('createStationFlow', function () {
       await expect(
         createStationFlow({ waitForTicket })(message, { requestId, signal }),
       ).resolves.toBeUndefined();
-      expect(waitForTicket).toHaveBeenCalledWith({ ticket: 'FAC-123', requestId }, { signal });
+      expect(waitForTicket).toHaveBeenCalledWith({ ticket: 'GM-42', requestId }, { signal });
     },
   );
 
@@ -46,7 +53,7 @@ describe('createStationFlow', function () {
     });
     await vi.waitFor(() =>
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ ticket: 'FAC-123', requestId }),
+        expect.objectContaining({ ticket: 'GM-42', requestId }),
         expect.stringContaining('holding the message uncommitted'),
       ),
     );

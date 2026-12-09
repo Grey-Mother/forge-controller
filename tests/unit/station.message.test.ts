@@ -1,6 +1,13 @@
 import { parseStationRequested } from '../../src/runner/station.message';
 
-const valid = { ticket: 'FAC-123', station: 'build', attempt: 1 };
+const valid = {
+  run_id: '3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44',
+  ticket_id: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
+  ticket_key: 'GM-42',
+  station: 'build',
+  attempt: 1,
+  repositories: ['grey-mother/forge', 'grey-mother/agent'],
+};
 const encode = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
 
 describe('parseStationRequested', function () {
@@ -27,18 +34,30 @@ describe('parseStationRequested', function () {
     });
   });
 
+  const without = (key: keyof typeof valid) =>
+    Object.fromEntries(Object.entries(valid).filter(([name]) => name !== key));
+
   it.each([
     ['a JSON array', []],
-    ['a JSON string', 'FAC-123'],
-    ['a missing ticket', { station: 'build', attempt: 1 }],
-    ['an empty ticket', { ...valid, ticket: '' }],
-    ['a numeric ticket', { ...valid, ticket: 123 }],
-    ['a missing station', { ticket: 'FAC-123', attempt: 1 }],
+    ['a JSON string', 'GM-42'],
+    ['the old ticket field instead of ticket_key', { ...without('ticket_key'), ticket: 'GM-42' }],
+    ['a missing run_id', without('run_id')],
+    ['a run_id that is not a UUID', { ...valid, run_id: 'run-1' }],
+    ['a missing ticket_id', without('ticket_id')],
+    ['a ticket_id that is not a UUID', { ...valid, ticket_id: 'GM-42' }],
+    ['a missing ticket_key', without('ticket_key')],
+    ['an empty ticket_key', { ...valid, ticket_key: '' }],
+    ['a numeric ticket_key', { ...valid, ticket_key: 42 }],
+    ['a missing station', without('station')],
     ['an empty station', { ...valid, station: '' }],
-    ['a missing attempt', { ticket: 'FAC-123', station: 'build' }],
+    ['a missing attempt', without('attempt')],
     ['a string attempt', { ...valid, attempt: '1' }],
     ['a fractional attempt', { ...valid, attempt: 1.5 }],
     ['a negative attempt', { ...valid, attempt: -1 }],
+    ['missing repositories', without('repositories')],
+    ['empty repositories', { ...valid, repositories: [] }],
+    ['a repository that is not owner/repo', { ...valid, repositories: ['forge'] }],
+    ['a non-string repository', { ...valid, repositories: [42] }],
   ])('should reject %s as schema', function (_name, value) {
     const result = parseStationRequested(encode(value));
 
@@ -46,10 +65,12 @@ describe('parseStationRequested', function () {
   });
 
   it('should not echo the received values in the schema detail', function () {
-    const result = parseStationRequested(encode({ ...valid, ticket: 42, station: 'secret-xyz' }));
+    const result = parseStationRequested(
+      encode({ ...valid, ticket_key: 42, station: 'secret-xyz' }),
+    );
 
     expect(result.success).toBe(false);
-    expect(result.success === false && result.detail).toContain('ticket');
+    expect(result.success === false && result.detail).toContain('ticket_key');
     expect(result.success === false && result.detail).not.toContain('42');
   });
 });
