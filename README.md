@@ -62,7 +62,8 @@ Kubernetes is the count, so the controller keeps no state.
 most one Job per replica.
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
-are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails) and `forge_runner_admission_wait_seconds` (histogram).
+are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails) and
+`forge_runner_admission_wait_seconds{outcome}` (histogram; `admitted` or `aborted`).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
 

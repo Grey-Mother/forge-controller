@@ -18,6 +18,17 @@ async function metricValue(name: string, labels: Record<string, string> = {}): P
   return sample?.value ?? NaN;
 }
 
+async function admissionWaits(outcome: string): Promise<number> {
+  const metric = await register.getSingleMetric('forge_runner_admission_wait_seconds')?.get();
+  const sample = metric?.values.find(
+    (value) =>
+      (value as { metricName?: string }).metricName ===
+        'forge_runner_admission_wait_seconds_count' && value.labels.outcome === outcome,
+  );
+
+  return sample?.value ?? 0;
+}
+
 describe('CapacityGate', function () {
   describe('check', function () {
     it('should admit while fewer than max_workers Jobs run', async function () {
@@ -97,6 +108,22 @@ describe('CapacityGate', function () {
       ]);
       expect(await metricValue('forge_runner_waiting', { blocked_by: 'k8s' })).toBe(0);
       expect(await metricValue('forge_runner_waiting', { blocked_by: 'global' })).toBe(0);
+    });
+
+    it('should record each wait once, as admitted or aborted', async function () {
+      const admittedBefore: number = await admissionWaits('admitted');
+      const abortedBefore: number = await admissionWaits('aborted');
+      const admitting = new CapacityGate({ countRunning: async () => 0 }, config);
+      const controller = new AbortController();
+      const aborting = new CapacityGate({ countRunning: async () => 5 }, config, async () => {
+        controller.abort();
+      });
+
+      await admitting.waitForCapacity();
+      await expect(aborting.waitForCapacity({ signal: controller.signal })).rejects.toThrow();
+
+      expect(await admissionWaits('admitted')).toBe(admittedBefore + 1);
+      expect(await admissionWaits('aborted')).toBe(abortedBefore + 1);
     });
 
     it('should stop waiting when aborted', async function () {

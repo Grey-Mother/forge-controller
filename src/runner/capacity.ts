@@ -1,4 +1,5 @@
 import {
+  AdmissionOutcome,
   admissionWaitHistogram,
   BlockedBy,
   waitingGauge,
@@ -71,6 +72,8 @@ export class CapacityGate {
     const endTimer = admissionWaitHistogram.startTimer();
     const stopHeartbeat = startHeartbeat(heartbeat, heartbeatIntervalMs, 'capacity');
     let blockedBy: BlockedBy | undefined;
+    // Stays 'aborted' unless a decision admits, so a cancelled wait never counts as an admission.
+    let outcome: AdmissionOutcome = 'aborted';
 
     try {
       for (;;) {
@@ -79,7 +82,7 @@ export class CapacityGate {
         const decision: CapacityDecision | undefined = await this.tryCheck();
 
         if (decision?.admitted) {
-          endTimer();
+          outcome = 'admitted';
 
           return decision;
         }
@@ -103,6 +106,7 @@ export class CapacityGate {
     } finally {
       stopHeartbeat();
       if (blockedBy) waitingGauge.dec({ blocked_by: blockedBy });
+      endTimer({ outcome });
     }
   }
 
