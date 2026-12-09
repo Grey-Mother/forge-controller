@@ -49,9 +49,12 @@ running worker Jobs (managed-by label, not Complete or Failed) are below `RUNNER
 Kubernetes is the count, so the controller keeps no state.
 
 - `CapacityGate.check()`: one decision, `admitted` or blocked by `global`.
-- `CapacityGate.waitForCapacity({ signal, onWait })`: checks, and while there is no room calls
-  `onWait` (for the Kafka heartbeat), sleeps `RUNNER_RETRY_INTERVAL_MS` and checks again. A failed
-  count waits too. `signal` stops it on shutdown. The Kafka loop will call this before creating a Job.
+- `CapacityGate.waitForCapacity({ signal, heartbeat, heartbeatIntervalMs })`: checks, and while there
+  is no room sleeps `RUNNER_RETRY_INTERVAL_MS` and checks again. A failed count waits too. `heartbeat`
+  (the Kafka `payload.heartbeat`) runs every `heartbeatIntervalMs` (default 1s) on its own timer for
+  the whole wait, so the consumer stays in its group even though the retry interval is longer than
+  the session timeout. `signal` stops it on shutdown. The Kafka loop will call this before creating
+  a Job.
 
 `max_workers` is a soft limit: replicas do not coordinate, so the count can briefly exceed it by at
 most one Job per replica.
