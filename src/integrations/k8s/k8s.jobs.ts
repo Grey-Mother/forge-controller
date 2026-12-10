@@ -2,13 +2,17 @@ import { BatchV1Api, V1Container, V1EnvVar, V1Job, V1PodSpec } from '@kubernetes
 import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
 import { ConflictError } from '../../helpers/errors';
 import { hasStatus, isInputRejection } from './k8s.errors';
+import { TemplateValues } from './k8s.template';
 import HttpStatusCodes from 'http-status-codes';
 
 const WORKER_CONTAINER: string = 'worker';
 
 export interface WorkerJobSpec {
   name: string;
-  image: string;
+  // The run's values for the template's placeholders. Without them the template is used as it is.
+  template?: TemplateValues;
+  // Optional, so a run can keep the template's worker image.
+  image?: string;
   command?: string[];
   args?: string[];
   env?: Record<string, string>;
@@ -26,22 +30,25 @@ export class JobsRepository {
     private readonly managedBy: string,
     labelPrefix: string,
     // Called for every Job, so a ConfigMap edit applies to the next run. Must return a batch/v1
-    // Job with spec.template.spec (loadJobTemplate checks it) and throw when it cannot.
-    private readonly readTemplate: () => V1Job,
+    // Job with spec.template.spec (loadJobTemplate checks it) and throw when it cannot. Given a
+    // run's values, it returns the template with its placeholders filled in.
+    private readonly readTemplate: (values?: TemplateValues) => V1Job,
   ) {
     this.labels = labelKeys(labelPrefix);
   }
 
   /**
    * Builds a worker Job on top of the template (resources, scheduling, volumes, sidecars...).
-   * The run sets the name, labels and the 'worker' container's image/command/args/env; the code
+   * The run fills the template's placeholders (spec.template) and sets the name and labels. It can
+   * also set the 'worker' container's image/command/args/env, each only when given; a run that
+   * gives none of them leaves the template's containers as they are. The code
    * always enforces one pod, never retried by Kubernetes (retries belong to the orchestrator), no
    * Kubernetes access from inside the pod, and removal by Kubernetes after its TTL.
    * The template is read fresh each time; if it cannot be read the build throws and no Job is made.
    */
   buildWorkerJob(spec: WorkerJobSpec): V1Job {
     // Fresh per call; nothing below mutates it, every level is copied.
-    const base: V1Job = this.readTemplate();
+    const base: V1Job = this.readTemplate(spec.template);
     // Dropped from the template: Kubernetes generates the selector from the Job's uid, and a
     // hand-written one could match (and adopt) another Job's pods.
     const { selector: _selector, manualSelector: _manualSelector, ...baseSpec } = base.spec!;
@@ -96,6 +103,20 @@ export class JobsRepository {
   // Fills the template's 'worker' container (or adds one); other containers are kept as they are.
   private withWorker(containers: V1Container[], spec: WorkerJobSpec): V1Container[] {
     const template: V1Container | undefined = containers.find((c) => c.name === WORKER_CONTAINER);
+    const setsWorker: boolean = Boolean(
+      spec.image || spec.command || spec.args || Object.keys(spec.env ?? {}).length,
+    );
+
+    // A template that describes the whole pod, as the agent's does (a 'prepare' and an 'agent'
+    // container), gets its run values through the placeholders and needs no 'worker' container.
+    if (!setsWorker) return [...containers];
+
+    // A container cannot be added without an image; Kubernetes would reject the Job.
+    if (!template && !spec.image)
+      throw new Error(
+        `The worker Job template has no '${WORKER_CONTAINER}' container, so a run that sets its command, args or env must also set its image`,
+      );
+
     const runEnv: V1EnvVar[] = Object.entries(spec.env ?? {}).map(([name, value]) => ({
       name,
       value,
@@ -108,7 +129,7 @@ export class JobsRepository {
     const worker: V1Container = {
       ...template,
       name: WORKER_CONTAINER,
-      image: spec.image,
+      ...(spec.image && { image: spec.image }),
       ...(spec.command && { command: spec.command }),
       ...(spec.args && { args: spec.args }),
       ...(env.length && { env }),

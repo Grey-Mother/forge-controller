@@ -70,11 +70,29 @@ Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.
 
 ### Worker Job template
 
-Every worker Job starts from a Job manifest (a `batch/v1` Job): resources, nodeSelector,
-tolerations, volumes, sidecars and so on go there. The controller then sets the name, namespace,
-managed-by label, the `worker` container's image/command/args/env and the TTL, and enforces the
+Every worker Job starts from a Job manifest (a `batch/v1` Job): containers, resources,
+nodeSelector, tolerations, volumes and so on go there. In Grey-Mother it is the template the
+[agent](https://github.com/Grey-Mother/agent) chart publishes, and its
+[docs/job-template.md](https://github.com/Grey-Mother/agent/blob/main/docs/job-template.md) is the
+contract. The template describes the whole pod and leaves four text placeholders for the run. The
+controller fills them from the `station.requested` message:
+
+| Placeholder      | Filled with                                                                                                 |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `__RUN_ID__`     | The message's `run_id`, in lower case.                                                                      |
+| `__AGENT_TYPE__` | The message's `agent_type` (`plan`, `code`, `review`...).                                                   |
+| `__TICKET_ID__`  | The message's `ticket_id`: the ticket's id in forge-api, not its key.                                       |
+| `__MODEL__`      | The key `default-model` of the template's ConfigMap, a file next to the template. A message names no model. |
+
+Each value is checked against the contract's pattern before it is pasted in, so none can change
+the structure of the Job. A value that fails the check, or a placeholder the controller does not
+know, fails that Job's creation. A template without placeholders is used as it is.
+
+The controller then sets the name, namespace, managed-by label and the TTL, and enforces the
 safety fields below, whatever the template says. The header of `local/worker-job-template.yaml`
-lists them too.
+lists them too. A caller can also set the image, command, args and env of a container named
+`worker` (the debug routes do); a run that sets none of them leaves the template's containers as
+they are.
 
 | Field                                             | Value          | Why                                                                                                                       |
 | ------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -87,8 +105,8 @@ lists them too.
 | `spec.template.spec.automountServiceAccountToken` | `false`        | Worker code gets no Kubernetes API token, so it cannot act on the cluster.                                                |
 | `<prefix>/managed-by` label (Job and pod)         | managed-by env | The running-Job count and the dashboards select on it; a run's or template's labels cannot change it.                     |
 
-In the cluster the template comes from the `forge-worker-job-template` ConfigMap (key `job.yaml`),
-which lives with the controller's deployment manifests, not in this repo. It is mounted into the
+In the cluster the template comes from the `agent-job-template` ConfigMap (key `job.yaml`), which
+the agent chart installs in the same namespace (chart value `jobs.templateConfigMap`). It is mounted into the
 controller pod and read for every Job, so an edit applies to the next run without a restart.
 Kubelet refreshes the mounted file about a minute after the ConfigMap changes; mount the whole
 ConfigMap as below, not with `subPath`, which never refreshes. The controller also reads it at startup and will not start with a
@@ -100,7 +118,7 @@ logged:
 volumes:
   - name: job-template
     configMap:
-      name: forge-worker-job-template
+      name: agent-job-template
 containers:
   - name: forge-controller
     volumeMounts:
@@ -160,6 +178,7 @@ processed. A group with a committed offset resumes from it.
     "ticket_id": "9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07",
     "ticket_key": "GM-42",
     "station": "build",
+    "agent_type": "code",
     "attempt": 1,
     "repositories": ["grey-mother/forge", "grey-mother/agent"]
   }

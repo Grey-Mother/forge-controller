@@ -1,4 +1,9 @@
-import { loadJobTemplate } from '../../src/integrations/k8s/k8s.template';
+import {
+  fillJobTemplate,
+  loadJobTemplate,
+  readDefaultModel,
+  TemplateValues,
+} from '../../src/integrations/k8s/k8s.template';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -32,5 +37,109 @@ describe('loadJobTemplate', function () {
 
   it('should fail on a missing file', function () {
     expect(() => loadJobTemplate('/nonexistent/job.yaml')).toThrow('Cannot read');
+  });
+});
+
+const AGENT_TEMPLATE: string = join(__dirname, '../fixtures/agent-job-template.yaml');
+const VALUES: TemplateValues = {
+  runId: '3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44',
+  agentType: 'code',
+  model: 'anthropic/claude-opus-5-5',
+  ticketId: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
+};
+
+describe('fillJobTemplate', function () {
+  it('should replace every occurrence of the four placeholders', function () {
+    const text: string =
+      'a: __RUN_ID__\nb: __RUN_ID__-input\nc: __AGENT_TYPE__\nd: "__MODEL__"\ne: "__TICKET_ID__"\n';
+
+    expect(fillJobTemplate(text, VALUES)).toBe(
+      `a: ${VALUES.runId}\nb: ${VALUES.runId}-input\nc: code\nd: "${VALUES.model}"\ne: "${VALUES.ticketId}"\n`,
+    );
+  });
+
+  it('should leave a template without placeholders as it is', function () {
+    expect(fillJobTemplate('kind: Job\n', VALUES)).toBe('kind: Job\n');
+  });
+
+  it('should accept an empty ticket id, for a run without a ticket', function () {
+    expect(fillJobTemplate('t: "__TICKET_ID__"', { ...VALUES, ticketId: '' })).toBe('t: ""');
+  });
+
+  it.each<[string, Partial<TemplateValues>, string]>([
+    ['a run id with a capital', { runId: 'Run-1' }, '__RUN_ID__'],
+    ['a run id over 63 characters', { runId: 'a'.repeat(64) }, '__RUN_ID__'],
+    ['an agent type that adds a YAML key', { agentType: 'code\nx: y' }, '__AGENT_TYPE__'],
+    ['an empty model', { model: '' }, '__MODEL__'],
+    ['a model that closes its quotes', { model: 'm", name: "x' }, '__MODEL__'],
+    ['a ticket id with a space', { ticketId: 'GM 42' }, '__TICKET_ID__'],
+  ])('should reject %s', function (_name, bad, token) {
+    expect(() => fillJobTemplate('a: b', { ...VALUES, ...bad })).toThrow(`Cannot fill ${token}`);
+  });
+
+  it('should not put a rejected value in the error', function () {
+    expect(() => fillJobTemplate('a: b', { ...VALUES, model: 'secret value' })).toThrow(
+      expect.not.objectContaining({ message: expect.stringContaining('secret value') }),
+    );
+  });
+
+  it('should reject a placeholder it does not know', function () {
+    expect(() => fillJobTemplate('a: __RUN_ID__\nb: __REPO__\n', VALUES)).toThrow(
+      'placeholder that is not known: __REPO__',
+    );
+  });
+});
+
+describe("loadJobTemplate with a run's values", function () {
+  it("should fill the agent chart's template", function () {
+    const template = loadJobTemplate(AGENT_TEMPLATE, VALUES);
+    const pod = template.spec?.template.spec;
+    const env = (container?: { env?: { name: string; value?: string }[] }) =>
+      Object.fromEntries((container?.env ?? []).map(({ name, value }) => [name, value]));
+
+    expect(JSON.stringify(template)).not.toMatch(/__[A-Z_]+__/);
+    expect(template.metadata?.labels).toMatchObject({
+      'run-id': VALUES.runId,
+      'agent-type': 'code',
+    });
+    expect(template.metadata?.annotations).toEqual({ 'ticket-id': VALUES.ticketId });
+    expect(pod?.initContainers?.map(({ name }) => name)).toEqual(['prepare']);
+    expect(pod?.containers.map(({ name }) => name)).toEqual(['agent']);
+    expect(env(pod?.initContainers?.[0])).toMatchObject({
+      AGENT_TYPE: 'code',
+      RUN_ID: VALUES.runId,
+      TICKET_ID: VALUES.ticketId,
+      FORGE_API_URL: 'http://forge:3000',
+    });
+    expect(env(pod?.containers[0])).toMatchObject({
+      AGENT_TYPE: 'code',
+      RUN_ID: VALUES.runId,
+      TICKET_ID: VALUES.ticketId,
+      LLM_MODEL: VALUES.model,
+    });
+  });
+
+  it('should read the template as it is without values, placeholders included', function () {
+    expect(loadJobTemplate(AGENT_TEMPLATE).metadata?.name).toBe('__RUN_ID__');
+  });
+
+  it('should say which value is wrong, not that the template cannot be read', function () {
+    expect(() => loadJobTemplate(AGENT_TEMPLATE, { ...VALUES, model: '' })).toThrow(
+      'Cannot fill __MODEL__',
+    );
+  });
+});
+
+describe('readDefaultModel', function () {
+  it('should read the default-model file next to the template, trimmed', function () {
+    const path: string = write('kind: Job\n');
+
+    writeFileSync(join(path, '../default-model'), 'claude-opus-5-5\n');
+
+    expect(readDefaultModel(path)).toBe('claude-opus-5-5');
+  });
+
+  it('should be empty when there is no such file', function () {
+    expect(readDefaultModel(write('kind: Job\n'))).toBe('');
   });
 });

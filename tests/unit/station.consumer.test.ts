@@ -98,6 +98,7 @@ const valid = {
   ticket_id: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
   ticket_key: 'GM-42',
   station: 'build',
+  agent_type: 'code',
   attempt: 1,
   repositories: ['grey-mother/forge', 'grey-mother/agent'],
 };
