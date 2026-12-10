@@ -1,7 +1,7 @@
 import { EachMessagePayload, Producer, logLevel, Consumer, Kafka } from 'kafkajs';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
-import { exit } from '../../helpers/utils';
+import { shutdownOnFailure } from '../../helpers/graceful-shutdown';
 import os from 'os';
 import { performance } from 'perf_hooks';
 
@@ -20,10 +20,22 @@ const REJOIN_TYPES: ReadonlySet<string> = new Set([
   'UNKNOWN_MEMBER_ID',
 ]);
 
+// kafkajs protocol errors carry their Kafka error name in `type`.
+function errorType(err: unknown): string | undefined {
+  return err instanceof Error && 'type' in err && typeof err.type === 'string'
+    ? err.type
+    : undefined;
+}
+
+/** Whether kafkajs answers `err` by rejoining: this member no longer owns its partitions. */
+export function isRejoinError(err: unknown): boolean {
+  return REJOIN_TYPES.has(errorType(err) ?? '');
+}
+
 // The first error in `err`'s cause chain that kafkajs's runner rejoins on, if any.
 function rejoinCause(err: unknown): Error | undefined {
   for (let e: unknown = err, depth = 0; e instanceof Error && depth < 10; depth += 1) {
-    if (REJOIN_TYPES.has((e as { type?: string }).type ?? '')) return e;
+    if (isRejoinError(e)) return e;
 
     e = e.cause;
   }
@@ -100,7 +112,9 @@ export class EachMessageConsumer {
           `'${this.name}' consumer crashed`,
         );
 
-        if (!payload.restart) exit(1);
+        // kafkajs will not restart it: shut the whole process down gracefully, so Kubernetes
+        // restarts the pod with the other clients closed.
+        if (!payload.restart) shutdownOnFailure(`'${this.name}' consumer crashed for good`);
       });
 
       await this.consumer.run({

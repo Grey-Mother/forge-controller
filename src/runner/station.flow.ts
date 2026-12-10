@@ -2,17 +2,18 @@ import { TicketCheck } from './ticket-check';
 import { StationFlow } from './station.consumer';
 import { waitingGauge } from './runner.metrics';
 import { logger } from '../helpers/logger';
+import { abortReason } from '../helpers/abort';
 
 // Settles only when the signal fires, rejecting with its reason.
 function untilAborted(signal: AbortSignal): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
     if (signal.aborted) {
-      reject(signal.reason);
+      reject(abortReason(signal));
 
       return;
     }
 
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    signal.addEventListener('abort', () => reject(abortReason(signal)), { once: true });
   });
 }
 

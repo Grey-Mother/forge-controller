@@ -74,6 +74,7 @@ spec:
             - { name: K8S_JOB_TEMPLATE_PATH, value: {{ printf "/etc/forge/job-template/%s" .Values.jobs.templateKey | quote }} }
             - { name: RUNNER_MAX_WORKERS, value: {{ int64 .Values.runner.maxWorkers | quote }} }
             - { name: RUNNER_RETRY_INTERVAL_MS, value: {{ int64 .Values.runner.retryIntervalMs | quote }} }
+            - { name: RUNNER_STATION_CONSUMER_ENABLED, value: {{ .Values.runner.stationConsumerEnabled | toString | quote }} }
             - { name: ENABLE_DEBUG_ROUTES, value: {{ .Values.debugRoutes.enabled | quote }} }
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}

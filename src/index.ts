@@ -72,6 +72,12 @@ async function startServer(clients: Client[]): Promise<void> {
 
   logger.info(`Server listening on port: ${env.PORT}`);
 
+  if (!env.RUNNER_STATION_CONSUMER_ENABLED) {
+    logger.info('station.requested consumer disabled (RUNNER_STATION_CONSUMER_ENABLED=false)');
+
+    return;
+  }
+
   const ticketCheck: TicketCheck = new TicketCheck(
     new ForgeApiClient({
       baseUrl: env.FORGE_API_URL,

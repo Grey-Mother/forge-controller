@@ -254,7 +254,7 @@ describe('StationRequestedHandler', function () {
 
   it('should keep the flow running when a heartbeat fails for another reason', async function () {
     vi.useFakeTimers();
-    const heartbeat = vi.fn().mockRejectedValue(Object.assign(new Error('timeout'), {}));
+    const heartbeat = vi.fn().mockRejectedValue(new Error('timeout'));
     const { flow, control } = pendingFlow();
     const handler = new StationRequestedHandler(
       flow,
@@ -665,29 +665,19 @@ describe('createStationConsumer', function () {
       await createStationConsumer({ topic: TOPIC, flow: vi.fn<StationFlow>(), ...CONFIG }).run();
       const onCrash = listener('consumer.crash');
 
-      onCrash({ payload: { error: new Error('gave up'), restart } });
+      const err = new Error('gave up');
 
+      onCrash({ payload: { error: err, restart } });
+
+      expect(logger.error).toHaveBeenCalledWith(
+        { err, restart },
+        "'station-requested' consumer crashed",
+      );
+      // No graceful shutdown registered in this test, so it exits at once.
       expect(kafka.exit).toHaveBeenCalledTimes(exits);
       if (exits) expect(kafka.exit).toHaveBeenCalledWith(1);
     },
   );
-
-  it('should log a consumer crash', async function () {
-    await createStationConsumer({
-      topic: TOPIC,
-      flow: vi.fn<StationFlow>(),
-      ...CONFIG,
-    }).run();
-    const onCrash = listener('consumer.crash');
-    const err = new Error('gave up');
-
-    onCrash({ payload: { error: err, restart: false } });
-
-    expect(logger.error).toHaveBeenCalledWith(
-      { err, restart: false },
-      "'station-requested' consumer crashed",
-    );
-  });
 
   it('should commit the next offset once the flow resolves', async function () {
     await createStationConsumer({

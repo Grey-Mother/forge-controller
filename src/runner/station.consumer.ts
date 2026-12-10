@@ -1,5 +1,10 @@
 import { EachMessagePayload, KafkaJSError, KafkaJSErrorMetadata } from 'kafkajs';
-import { EachMessageConsumer, FETCH_MAX_WAIT_MS } from '../integrations/kafka/kafka.consumer';
+import {
+  EachMessageConsumer,
+  FETCH_MAX_WAIT_MS,
+  isRejoinError,
+} from '../integrations/kafka/kafka.consumer';
+import { abortReason } from '../helpers/abort';
 import { Client } from '../helpers/graceful-shutdown';
 import { flowFailuresCounter, messagesMalformedCounter } from './runner.metrics';
 import { MALFORMED_REASONS, parseStationRequested, StationRequested } from './station.message';
@@ -74,18 +79,6 @@ export function heartbeatTiming({
   }
 
   return { tickMs, lostAfterMs };
-}
-
-// The errors kafkajs itself treats as "this member no longer owns its partitions".
-const REBALANCE_ERRORS: ReadonlySet<string> = new Set([
-  'REBALANCE_IN_PROGRESS',
-  'NOT_COORDINATOR_FOR_GROUP',
-  'ILLEGAL_GENERATION',
-  'UNKNOWN_MEMBER_ID',
-]);
-
-function isRebalance(err: unknown): boolean {
-  return REBALANCE_ERRORS.has((err as { type?: string } | undefined)?.type ?? '');
 }
 
 // kafkajs's error types are not declared with `cause`, though the constructor takes it.
@@ -203,7 +196,7 @@ export class StationRequestedHandler {
     try {
       await payload.heartbeat();
     } catch (err) {
-      if (isRebalance(err)) {
+      if (isRejoinError(err)) {
         logger.warn({ ...log, ticket, err }, 'Partition revoked before the flow started');
 
         throw err;
@@ -251,7 +244,7 @@ export class StationRequestedHandler {
             lastError = undefined;
           },
           (err: unknown): void => {
-            if (isRebalance(err)) {
+            if (isRejoinError(err)) {
               logger.warn({ ...log, ticket, err }, 'Partition revoked mid-flow; stopping the flow');
               lostPartition.abort(err);
 
@@ -280,7 +273,7 @@ export class StationRequestedHandler {
 
         // The abort reason itself, not the AbortError a pending sleep wraps it in: it tells
         // kafkajs what to do (rejoin on a rebalance or a lost partition, nothing on shutdown).
-        throw signal.reason;
+        throw abortReason(signal);
       }
 
       flowFailuresCounter.inc();
@@ -293,8 +286,8 @@ export class StationRequestedHandler {
 
     // The flow finished, but shutdown or a lost partition came first, or the group has given the
     // partition away since: another member may already own the message, so leave it uncommitted.
-    const lateProblem: unknown = signal.aborted
-      ? signal.reason
+    const lateProblem: Error | undefined = signal.aborted
+      ? abortReason(signal)
       : this.group.isAssigned(topic, partition)
         ? undefined
         : new PartitionReassignedError('The group gave the partition to another member');

@@ -38,6 +38,12 @@ describe('parseStationRequested', function () {
     expect(parseStationRequested(value)).toMatchObject({ success: false, reason: 'empty' });
   });
 
+  it('should accept a 63-character ticket_key and station with dots and underscores', function () {
+    const message = { ...valid, ticket_key: 'G'.repeat(63), station: 'unit_tests.v2' };
+
+    expect(parseStationRequested(encode(message))).toEqual({ success: true, data: message });
+  });
+
   it('should accept a message with a UTF-8 byte order mark', function () {
     const value = Buffer.concat([
       Buffer.from([0xef, 0xbb, 0xbf]),
@@ -95,6 +101,11 @@ describe('parseStationRequested', function () {
     ['a string attempt', { ...valid, attempt: '1' }],
     ['a fractional attempt', { ...valid, attempt: 1.5 }],
     ['a negative attempt', { ...valid, attempt: -1 }],
+    ['an attempt over 1000', { ...valid, attempt: 1001 }],
+    ['a ticket_key over 63 characters', { ...valid, ticket_key: 'G'.repeat(64) }],
+    ['a ticket_key with a space', { ...valid, ticket_key: 'GM 42' }],
+    ['a station with a slash', { ...valid, station: 'build/../x' }],
+    ['a station starting with "-"', { ...valid, station: '-build' }],
     ['missing repositories', without('repositories')],
     ['empty repositories', { ...valid, repositories: [] }],
     ['a repository that is not owner/repo', { ...valid, repositories: ['forge'] }],

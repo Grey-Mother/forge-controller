@@ -209,6 +209,7 @@ setv K8S_JOB_TTL_AFTER_FINISHED_SECONDS=3600 # Kubernetes deletes a finished Job
 setv K8S_JOB_TEMPLATE_PATH=/etc/forge/job-template/job.yaml # Worker Job template, mounted from the forge-worker-job-template ConfigMap
 setv RUNNER_MAX_WORKERS=10 # runner.concurrency.max_workers: a Job is created only while fewer worker Jobs run
 setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep between capacity checks when full, and between ticket checks when forge-api does not answer
+setv RUNNER_STATION_CONSUMER_ENABLED=false # Consume station.requested; off until Job creation (GM-016), since a found ticket is held and stops consumption
 setv FORGE_API_URL=http://greymother-api # forge-api (greymother-api) base URL; the ticket check calls GET /v1/tickets/{id}
 setv FORGE_API_TIMEOUT_MS=5000 # forge-api request timeout; a timeout counts as no answer and is retried
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge

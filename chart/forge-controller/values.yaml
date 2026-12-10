@@ -58,6 +58,9 @@ runner:
   maxWorkers: 10
   # How long a request waits before the controller counts the running Jobs again.
   retryIntervalMs: 15000
+  # Consume forge.station.requested. Leave off until Job creation (GM-016) is in: until then a
+  # request whose ticket exists is held uncommitted, which stops consumption on that replica.
+  stationConsumerEnabled: false
 
 # The Jobs the controller creates. They run in the release's namespace.
 jobs:

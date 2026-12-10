@@ -80,6 +80,9 @@ const env = cleanEnv(process.env, {
   ENABLE_DEBUG_ROUTES: bool(),
   RUNNER_MAX_WORKERS: nonNegativeInt(), // 0 admits nothing (a pause)
   RUNNER_RETRY_INTERVAL_MS: timerMs(),
+  // Consume station.requested. Off until Job creation (GM-016): a found ticket is held, which
+  // stops consumption on the replica.
+  RUNNER_STATION_CONSUMER_ENABLED: bool(),
   FORGE_API_URL: url(),
   FORGE_API_TIMEOUT_MS: timerMs(),
 });

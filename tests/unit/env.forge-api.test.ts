@@ -28,6 +28,7 @@ const valid: Record<string, string> = {
   ENABLE_DEBUG_ROUTES: 'false',
   RUNNER_MAX_WORKERS: '10',
   RUNNER_RETRY_INTERVAL_MS: '15000',
+  RUNNER_STATION_CONSUMER_ENABLED: 'false',
   FORGE_API_URL: 'http://greymother-api',
   FORGE_API_TIMEOUT_MS: '5000',
 };

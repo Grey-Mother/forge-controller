@@ -19,13 +19,21 @@ const repository = z
     'owner and repo must not be "." or ".."',
   );
 
+// Ticket keys (GM-42) and station names (build) go into logs and, from GM-015, Job names and
+// labels: so a valid Kubernetes label value, at most 63 letters, digits, '.', '_' or '-'.
+const key = z
+  .string()
+  .min(1)
+  .max(63)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "must be letters, digits, '.', '_' or '-'");
+
 const stationRequestedSchema = z.object({
   run_id: uuid,
   ticket_id: uuid,
   // The ticket check looks the ticket up by id (forge-api `GET /v1/tickets/{id}`); the key is for logs.
-  ticket_key: z.string().min(1),
-  station: z.string().min(1),
-  attempt: z.number().int().nonnegative(),
+  ticket_key: key,
+  station: key,
+  attempt: z.number().int().nonnegative().max(1000),
   repositories: z.array(repository).min(1),
 });
 
