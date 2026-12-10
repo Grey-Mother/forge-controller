@@ -126,7 +126,8 @@ Concurrency step 3 (Create) from the design: one worker Job per run, safe to rep
   same run always gets the same name; the hash keeps runs that sanitize or cut alike (`GM_42` and
   `GM-42`) apart.
 - `src/runner/job-creator.ts`: `JobCreator.createForStation(run)` builds the worker Job (env
-  `FORGE_TICKET`, `FORGE_STATION`, `FORGE_ATTEMPT`; the template's worker image) and creates it. A Job
+  `FORGE_RUN_ID`, `FORGE_TICKET`, `FORGE_STATION`, `FORGE_ATTEMPT`; the `<prefix>/run-id` label on
+  the Job and pod; the template's worker image) and creates it. A Job
   that already exists (409) resolves `{ name, created: false }`: a redelivered message starts no
   second worker and the caller commits. Any other error is thrown, with nothing created. This holds
   while the Job exists: once Kubernetes removes a finished Job (`K8S_JOB_TTL_AFTER_FINISHED_SECONDS`),

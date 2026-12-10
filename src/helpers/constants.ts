@@ -37,6 +37,7 @@ export const WorkerJob = {
   NAME_INVALID_CHARS: /[^a-z0-9]+/g,
   NAME_EDGE_DASHES: /^-+|-+$/g,
   ENV: {
+    RUN_ID: 'FORGE_RUN_ID',
     TICKET: 'FORGE_TICKET',
     STATION: 'FORGE_STATION',
     ATTEMPT: 'FORGE_ATTEMPT',

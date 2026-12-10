@@ -1,4 +1,5 @@
 import { StationJobRequest, StationJobResult } from '../../src/runner/runner.types';
+import { LabelKeys, labelKeys } from '../../src/integrations/k8s/k8s.labels';
 import { ApiException, BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { JobCreator } from '../../src/runner/job-creator';
@@ -14,6 +15,7 @@ vi.mock('../../src/helpers/logger', () => ({
 }));
 
 const TTL_SECONDS: number = 3600;
+const LABEL_PREFIX: string = 'forge';
 const TEMPLATE: V1Job = {
   apiVersion: 'batch/v1',
   kind: 'Job',
@@ -33,12 +35,14 @@ const TEMPLATE: V1Job = {
 };
 
 interface JobsMock {
+  labels: LabelKeys;
   buildWorkerJob: Mock<(spec: { name: string }) => V1Job>;
   create: Mock<(job: V1Job) => Promise<V1Job>>;
 }
 
 function mockJobs(): JobsMock {
   const jobs: JobsMock = {
+    labels: labelKeys(LABEL_PREFIX),
     buildWorkerJob: vi.fn((spec: { name: string }): V1Job => ({ metadata: { name: spec.name } })),
     create: vi.fn(async (job: V1Job): Promise<V1Job> => job),
   };
@@ -56,11 +60,13 @@ describe('JobCreator', function () {
   let jobs: JobsMock;
   let creator: JobCreator;
   let request: StationJobRequest;
+  let runId: string;
 
   beforeEach(function () {
     jobs = mockJobs();
     creator = new JobCreator(jobs, { ttlSecondsAfterFinished: TTL_SECONDS });
-    request = { runId: randomUUID(), ticket: 'FAC-123', station: 'build', attempt: 2 };
+    runId = randomUUID();
+    request = { runId, ticket: 'FAC-123', station: 'build', attempt: 2 };
   });
 
   it('should build the worker Job from the run and create it', async function () {
@@ -70,7 +76,13 @@ describe('JobCreator', function () {
     expect(result).toEqual({ name, created: true });
     expect(jobs.buildWorkerJob).toHaveBeenCalledWith({
       name,
-      env: { FORGE_TICKET: 'FAC-123', FORGE_STATION: 'build', FORGE_ATTEMPT: '2' },
+      env: {
+        FORGE_RUN_ID: runId,
+        FORGE_TICKET: 'FAC-123',
+        FORGE_STATION: 'build',
+        FORGE_ATTEMPT: '2',
+      },
+      labels: { 'forge/run-id': runId },
       ttlSecondsAfterFinished: TTL_SECONDS,
     });
 
@@ -126,14 +138,14 @@ describe('JobCreator', function () {
         batchApi,
         'grey-mother',
         'runner-controller',
-        'forge',
+        LABEL_PREFIX,
         () => TEMPLATE,
       );
 
       real = new JobCreator(repository, { ttlSecondsAfterFinished: TTL_SECONDS });
     });
 
-    it('should send the run env next to the template image and Secret reference', async function () {
+    it('should send the run env and run-id label next to the template image and Secret', async function () {
       const name: string = jobName(request);
 
       await real.createForStation(request);
@@ -141,12 +153,19 @@ describe('JobCreator', function () {
       const body: V1Job = createNamespacedJob.mock.calls[0][0].body;
 
       expect(body.metadata?.name).toBe(name);
+      expect(body.metadata?.labels).toEqual({
+        'forge/run-id': runId,
+        'forge/managed-by': 'runner-controller',
+      });
+
+      expect(body.spec?.template.metadata?.labels).toEqual(body.metadata?.labels);
       expect(body.spec?.template.spec?.containers).toEqual([
         {
           name: 'worker',
           image: 'forge-run:1',
           envFrom: [{ secretRef: { name: 'forge-worker' } }],
           env: [
+            { name: 'FORGE_RUN_ID', value: runId },
             { name: 'FORGE_TICKET', value: 'FAC-123' },
             { name: 'FORGE_STATION', value: 'build' },
             { name: 'FORGE_ATTEMPT', value: '2' },
