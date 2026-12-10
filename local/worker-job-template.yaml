@@ -11,6 +11,9 @@
 #   spec.template.spec.restartPolicy: Never, spec.template.spec.automountServiceAccountToken: false,
 #   and the `worker` container's image, command, args (when the run gives them) and env (merged,
 #   the run's value wins for the same name). A missing `worker` container is added.
+# The worker's credentials: reference the deploy-time Secret from the `worker` container here, e.g.
+#   envFrom: [{ secretRef: { name: forge-worker } }]
+# so the controller never needs access to Secrets.
 # Everything else (resources, nodeSelector, tolerations, volumes, sidecars, ...) comes from here.
 apiVersion: batch/v1
 kind: Job
@@ -21,7 +24,7 @@ spec:
     spec:
       containers:
         - name: worker
-          image: placeholder # Replaced by the run's image.
+          image: placeholder # Replaced by the run's image when it gives one (the HTTP route does; the runner keeps this).
           resources:
             requests:
               cpu: 500m

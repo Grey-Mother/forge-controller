@@ -8,7 +8,8 @@ const WORKER_CONTAINER: string = 'worker';
 
 export interface WorkerJobSpec {
   name: string;
-  image: string;
+  // NOTE: optional so a run can keep the template's worker image.
+  image?: string;
   command?: string[];
   args?: string[];
   env?: Record<string, string>;
@@ -34,7 +35,8 @@ export class JobsRepository {
 
   /**
    * Builds a worker Job on top of the template (resources, scheduling, volumes, sidecars...).
-   * The run sets the name, labels and the 'worker' container's image/command/args/env; the code
+   * The run sets the name, labels and the 'worker' container's image/command/args/env (each only
+   * when given; otherwise the template's); the code
    * always enforces one pod, never retried by Kubernetes (retries belong to the orchestrator), no
    * Kubernetes access from inside the pod, and removal by Kubernetes after its TTL.
    * The template is read fresh each time; if it cannot be read the build throws and no Job is made.
@@ -108,7 +110,7 @@ export class JobsRepository {
     const worker: V1Container = {
       ...template,
       name: WORKER_CONTAINER,
-      image: spec.image,
+      ...(spec.image && { image: spec.image }),
       ...(spec.command && { command: spec.command }),
       ...(spec.args && { args: spec.args }),
       ...(env.length && { env }),
