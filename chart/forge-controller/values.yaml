@@ -38,6 +38,14 @@ kafka:
   groupId: forge-controller
   sessionTimeoutMs: 30000
   heartbeatIntervalMs: 10000
+  # The topic the controller consumes; one message asks for one worker Job.
+  stationRequestedTopic: forge.station.requested
+
+# forge-api (greymother-api), asked whether a request's ticket exists before its Job is created.
+forgeApi:
+  url: http://greymother-api
+  # Request timeout. A timeout counts as no answer, and the ticket check asks again later.
+  timeoutMs: 5000
 
 runner:
   # A Job is created only while fewer than this many of the controller's Jobs run. 0 creates

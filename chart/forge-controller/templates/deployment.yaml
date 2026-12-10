@@ -62,7 +62,10 @@ spec:
             - { name: KAFKA_BASE_GROUP_ID, value: {{ .Values.kafka.groupId | quote }} }
             - { name: KAFKA_SESSION_TIMEOUT, value: {{ int64 .Values.kafka.sessionTimeoutMs | quote }} }
             - { name: KAFKA_IDLE_HEARTBEAT_INTERVAL, value: {{ int64 .Values.kafka.heartbeatIntervalMs | quote }} }
+            - { name: KAFKA_STATION_REQUESTED_TOPIC, value: {{ required "kafka.stationRequestedTopic is required" .Values.kafka.stationRequestedTopic | quote }} }
             - { name: KAFKAJS_NO_PARTITIONER_WARNING, value: "1" }
+            - { name: FORGE_API_URL, value: {{ required "forgeApi.url is required" .Values.forgeApi.url | quote }} }
+            - { name: FORGE_API_TIMEOUT_MS, value: {{ int64 .Values.forgeApi.timeoutMs | quote }} }
             - { name: K8S_IN_CLUSTER, value: "true" }
             - { name: K8S_NAMESPACE, value: {{ .Release.Namespace | quote }} }
             - { name: K8S_LABEL_PREFIX, value: {{ .Values.jobs.labelPrefix | quote }} }

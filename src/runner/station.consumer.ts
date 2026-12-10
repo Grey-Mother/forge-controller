@@ -93,10 +93,27 @@ export class StationRequestedHandler {
     // interval early, before the broker can have handed the partition to another replica.
     const lostAfterMs: number = Math.max(0, sessionTimeoutMs - heartbeatIntervalMs);
     let lastBeat: number = Date.now();
+    let lastError: unknown;
     // One heartbeat at a time: a slow broker would otherwise pile up a request every tick.
     let beating: boolean = false;
     const heartbeat: NodeJS.Timeout = setInterval(
       (): void => {
+        if (lostPartition.signal.aborted) return;
+
+        // Checked on every tick, not only when a heartbeat fails: a broker that stops answering
+        // fails a request only at kafkajs's requestTimeout, which can be past the session timeout.
+        if (Date.now() - lastBeat >= lostAfterMs) {
+          logger.error(
+            { ...log, ticket, err: lastError, lostAfterMs },
+            'No heartbeat for nearly a session; stopping the flow',
+          );
+          lostPartition.abort(
+            lastError ?? new Error(`No heartbeat answered for ${lostAfterMs}ms; partition lost`),
+          );
+
+          return;
+        }
+
         if (beating) return;
 
         beating = true;
@@ -105,6 +122,7 @@ export class StationRequestedHandler {
           .then(
             (): void => {
               lastBeat = Date.now();
+              lastError = undefined;
             },
             (err: unknown): void => {
               if (isRebalance(err)) {
@@ -117,18 +135,9 @@ export class StationRequestedHandler {
                 return;
               }
 
-              // About a session without a heartbeat: the broker is about to give the partition away.
-              if (Date.now() - lastBeat >= lostAfterMs) {
-                logger.error(
-                  { ...log, ticket, err },
-                  'No heartbeat for a whole session; stopping the flow',
-                );
-                lostPartition.abort(err);
-
-                return;
-              }
-
-              // kafkajs retries on its own; a single missed heartbeat is not fatal.
+              // kafkajs retries on its own; a single missed heartbeat is not fatal. The next tick
+              // stops the flow once heartbeats have failed for nearly a session.
+              lastError = err;
               logger.warn({ ...log, ticket, err }, 'Heartbeat failed while the flow waits');
             },
           )
@@ -196,6 +205,9 @@ export function createStationConsumer({
     name: 'station-requested',
     topics: [topic],
     autoCommit: false,
+    // A work queue: a new group (first deploy, a new group id, expired offsets) must not skip the
+    // requests already on the topic.
+    fromBeginning: true,
     processor: (payload: EachMessagePayload) => handler.handle(payload),
   });
 

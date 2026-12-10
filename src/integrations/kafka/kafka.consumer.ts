@@ -14,6 +14,7 @@ export class EachMessageConsumer {
   private readonly producer: Producer;
   private readonly groupId: string;
   private readonly autoCommit: boolean;
+  private readonly fromBeginning: boolean;
 
   constructor({
     name,
@@ -21,6 +22,7 @@ export class EachMessageConsumer {
     processor,
     groupId,
     autoCommit = true,
+    fromBeginning = false,
   }: {
     name: string;
     topics: string[];
@@ -28,12 +30,16 @@ export class EachMessageConsumer {
     groupId?: string;
     // false: nothing is committed unless the processor calls commit().
     autoCommit?: boolean;
+    // Where a group with no committed offset starts: true reads the topic from its start, false
+    // only messages sent from now on. A group with a committed offset always resumes from it.
+    fromBeginning?: boolean;
   }) {
     this.name = name;
     this.topics = topics;
     this.processor = processor;
     this.groupId = groupId ?? `${env.KAFKA_BASE_GROUP_ID}.${this.name}`;
     this.autoCommit = autoCommit;
+    this.fromBeginning = fromBeginning;
 
     const { consumer, producer } = this.getConsumerProducer();
 
@@ -49,7 +55,7 @@ export class EachMessageConsumer {
       await this.consumer.connect();
       await this.consumer.subscribe({
         topics: this.topics,
-        fromBeginning: false,
+        fromBeginning: this.fromBeginning,
       });
 
       /*

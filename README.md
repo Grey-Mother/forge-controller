@@ -143,6 +143,8 @@ Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_wait
 `src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. At boot it
 subscribes to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off and
 handles one message at a time. An offset is committed only when the flow says the message is done.
+A new consumer group (first deploy, a new group id, or offsets expired) reads the topic from its
+start, so requests sent before the controller ran are not skipped.
 
 - The message is parsed with `src/runner/station.message.ts`: a JSON object with `run_id` and
   `ticket_id` (UUIDs), `ticket_key` and `station` (non-empty strings), `attempt` (an integer, 0 or
@@ -166,7 +168,7 @@ handles one message at a time. An offset is committed only when the flow says th
   `KAFKA_IDLE_HEARTBEAT_INTERVAL` ms, so the group does not hand the partition to another replica.
   The offset is committed after the flow resolves.
 - The flow fails, the partition is revoked (a heartbeat reports a rebalance, or heartbeats have
-  failed for a whole `KAFKA_SESSION_TIMEOUT`), or the pod shuts down: nothing is committed, and the
+  gone unanswered for `KAFKA_SESSION_TIMEOUT` minus `KAFKA_IDLE_HEARTBEAT_INTERVAL`), or the pod shuts down: nothing is committed, and the
   message is redelivered.
 - A consumer crash kafkajs will not restart from exits the process, so Kubernetes restarts the pod.
 - Shutdown stops the in-flight flow first, then disconnects.

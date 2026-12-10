@@ -263,8 +263,30 @@ describe('StationRequestedHandler', function () {
     expect(commit).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({ ticket: 'GM-42' }),
-      'No heartbeat for a whole session; stopping the flow',
+      'No heartbeat for nearly a session; stopping the flow',
     );
+  });
+
+  it('should stop the flow when a heartbeat hangs for nearly a session', async function () {
+    vi.useFakeTimers();
+    const heartbeat = vi.fn(() => new Promise<void>(() => undefined));
+    const commit = vi.fn();
+    const { flow, control } = pendingFlow();
+    const handler = new StationRequestedHandler(flow, commit, CONFIG);
+
+    const handling = handler.handle(payload(valid, heartbeat));
+    const outcome = expect(handling).rejects.toThrow('partition lost');
+    await vi.waitFor(() => expect(flow).toHaveBeenCalled());
+    control.signal?.addEventListener('abort', () => control.reject(control.signal?.reason));
+
+    const lostAfterMs: number = CONFIG.sessionTimeoutMs - HEARTBEAT_MS;
+    await vi.advanceTimersByTimeAsync(lostAfterMs - TICK_MS);
+    expect(control.signal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    await outcome;
+    expect(heartbeat).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
   });
 
   it('should send one heartbeat at a time while the broker is slow', async function () {
@@ -406,7 +428,7 @@ describe('createStationConsumer', function () {
     );
     expect(kafka.consumer.subscribe).toHaveBeenCalledWith({
       topics: [TOPIC],
-      fromBeginning: false,
+      fromBeginning: true,
     });
     expect(kafka.consumer.run).toHaveBeenCalledWith(
       expect.objectContaining({ autoCommit: false, partitionsConsumedConcurrently: 1 }),
