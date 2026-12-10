@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * A `station.requested` message: run `station` for the ticket `ticket_id` (`ticket_key`, e.g. `GM-42`), across
  * `repositories` (`owner/repo`). `run_id` names this run; `attempt` tells retries of the same
- * station apart. Field names match the wire. Extra fields are ignored, so producers can add some
+ * station apart; `agent_type` says which agent does the work. Field names match the wire. Extra fields are ignored, so producers can add some
  * without breaking the runner.
  */
 // Any 8-4-4-4-12 hex id, like forge-api's `format: uuid`. z.uuid() also checks the RFC version and
@@ -33,6 +33,12 @@ const stationRequestedSchema = z.object({
   // The ticket check looks the ticket up by id (forge-api `GET /v1/tickets/{id}`); the key is for logs.
   ticket_key: key,
   station: key,
+  // Which agent runs the station (plan, code, review...). It names the agent's prompt and tools
+  // in the worker Job, so it follows the Job template's rule for __AGENT_TYPE__.
+  agent_type: z
+    .string()
+    .max(63)
+    .regex(/^[a-z][a-z0-9-]*$/, 'must be lower-case letters, digits and dashes'),
   attempt: z.number().int().nonnegative().max(1000),
   repositories: z.array(repository).min(1),
 });

@@ -5,6 +5,7 @@ const valid = {
   ticket_id: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
   ticket_key: 'GM-42',
   station: 'build',
+  agent_type: 'code',
   attempt: 1,
   repositories: ['grey-mother/forge', 'grey-mother/agent'],
 };
@@ -89,6 +90,9 @@ describe('parseStationRequested', function () {
     ['a JSON string', 'GM-42'],
     ['the old ticket field instead of ticket_key', { ...without('ticket_key'), ticket: 'GM-42' }],
     ['a missing run_id', without('run_id')],
+    ['a missing agent_type', without('agent_type')],
+    ['an agent_type with a capital', { ...valid, agent_type: 'Code' }],
+    ['an agent_type that would break the Job template', { ...valid, agent_type: 'code\nx: y' }],
     ['a run_id that is not a UUID', { ...valid, run_id: 'run-1' }],
     ['a missing ticket_id', without('ticket_id')],
     ['a ticket_id that is not a UUID', { ...valid, ticket_id: 'GM-42' }],
