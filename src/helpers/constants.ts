@@ -23,3 +23,17 @@ export const Common = {
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
 };
+
+export const WorkerJob = {
+  // NOTE: the job-name label Kubernetes puts on the pod caps the Job name at 63 characters.
+  NAME_MAX_LENGTH: 63,
+  NAME_HASH_LENGTH: 8,
+  // NOTE: runs of characters a DNS-1123 label cannot hold become one '-'.
+  NAME_INVALID_CHARS: /[^a-z0-9]+/g,
+  NAME_EDGE_DASHES: /^-+|-+$/g,
+  ENV: {
+    TICKET: 'FORGE_TICKET',
+    STATION: 'FORGE_STATION',
+    ATTEMPT: 'FORGE_ATTEMPT',
+  },
+};

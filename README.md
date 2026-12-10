@@ -115,6 +115,24 @@ Locally, `K8S_IN_CLUSTER=false` and `KUBECONFIG` point at the kind cluster from 
 [Local Kubernetes (kind)](#local-kubernetes-kind)), so the debug `POST`/`DELETE` routes never reach
 the cluster `kubectl` happens to be on.
 
+## Job creation
+
+Concurrency step 3 (Create) from the design: one worker Job per run, safe to repeat.
+
+- `src/runner/job-name.ts`: `jobName({ ticket, station, attempt })` is `<ticket>-<station>-<attempt>`
+  in lower case (characters a DNS-1123 label cannot hold become `-`), cut to fit, then `-` and 8 hex
+  characters of a sha256 of the raw run, 63 characters at most. The same run always gets the same
+  name; the hash keeps runs that sanitize or cut alike (`GM_42` and `GM-42`) apart.
+- `src/runner/job-creator.ts`: `JobCreator.createForStation(run)` builds the worker Job (env
+  `FORGE_TICKET`, `FORGE_STATION`, `FORGE_ATTEMPT`; the template's worker image) and creates it. A Job
+  that already exists (409) resolves `{ name, created: false }`: a redelivered message starts no
+  second worker and the caller commits. Any other error is thrown, with nothing created.
+
+The worker's credentials are a Secret provisioned at deploy time, referenced from the `worker`
+container of the Job template (`envFrom: [{ secretRef: { name: ... } }]`). The controller never reads
+or writes Secrets, so its RBAC is unchanged. A missing Secret leaves the pod in
+`CreateContainerConfigError`, and the Job counts as running until it is removed.
+
 ## Ticket check
 
 Validation step 2 from the design asks forge-api (greymother-api) whether the ticket a
