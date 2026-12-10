@@ -9,6 +9,13 @@ const { logger } = vi.hoisted(() => ({
 
 vi.mock('../../src/helpers/logger', () => ({ logger }));
 
+const ticket = {
+  id: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
+  key: 'GM-42',
+  title: 't',
+  status: 'ready',
+  repositories: [],
+};
 const message = {
   run_id: '3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44',
   ticket_id: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
@@ -30,25 +37,22 @@ beforeEach(function () {
 });
 
 describe('createStationFlow', function () {
-  it.each(['not_found', 'invalid'] as const)(
-    'should resolve (commit, no Job) when the ticket check answers %s',
-    async function (lookup) {
-      const waitForTicket = vi.fn().mockResolvedValue(lookup);
-      const signal = new AbortController().signal;
+  it('should resolve (commit, no Job) when the ticket check drops the message', async function () {
+    const waitForTicket = vi.fn().mockResolvedValue(undefined);
+    const signal = new AbortController().signal;
 
-      await expect(
-        createStationFlow({ waitForTicket })(message, { requestId, signal }),
-      ).resolves.toBeUndefined();
-      expect(waitForTicket).toHaveBeenCalledWith(
-        { ticketId: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07', requestId },
-        { signal },
-      );
-    },
-  );
+    await expect(
+      createStationFlow({ waitForTicket })(message, { requestId, signal }),
+    ).resolves.toBeUndefined();
+    expect(waitForTicket).toHaveBeenCalledWith(
+      { ticketId: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07', requestId },
+      { signal },
+    );
+  });
 
   it('should hold a found message until the signal fires, then reject', async function () {
     const controller = new AbortController();
-    const flow = createStationFlow({ waitForTicket: vi.fn().mockResolvedValue('found') });
+    const flow = createStationFlow({ waitForTicket: vi.fn().mockResolvedValue(ticket) });
     let settled = false;
 
     const running = flow(message, { requestId, signal: controller.signal }).finally(() => {
@@ -79,7 +83,7 @@ describe('createStationFlow', function () {
     const waitForTicket = vi.fn(async () => {
       controller.abort(reason);
 
-      return 'found' as const;
+      return ticket;
     });
 
     await expect(

@@ -30,10 +30,10 @@ export function createStationFlow(ticketCheck: Pick<TicketCheck, 'waitForTicket'
     { run_id: runId, ticket_id: ticketId, ticket_key: ticket, station, attempt },
     { requestId, signal },
   ) => {
-    const lookup = await ticketCheck.waitForTicket({ ticketId, requestId }, { signal });
+    const found = await ticketCheck.waitForTicket({ ticketId, requestId }, { signal });
 
-    // not_found or invalid: TicketCheck logged (and counted) it; the message ends here.
-    if (lookup !== 'found') return;
+    // Missing ticket or invalid id: TicketCheck logged it; the message ends here.
+    if (!found) return;
 
     logger.warn(
       { runId, ticketId, ticket, station, attempt, requestId },
