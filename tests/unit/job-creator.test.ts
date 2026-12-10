@@ -5,6 +5,7 @@ import { JobCreator } from '../../src/runner/job-creator';
 import { ConflictError } from '../../src/helpers/errors';
 import { jobName } from '../../src/runner/job-name';
 import HttpStatusCodes from 'http-status-codes';
+import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 
 // NOTE: logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
@@ -59,7 +60,7 @@ describe('JobCreator', function () {
   beforeEach(function () {
     jobs = mockJobs();
     creator = new JobCreator(jobs, { ttlSecondsAfterFinished: TTL_SECONDS });
-    request = { ticket: 'FAC-123', station: 'build', attempt: 2 };
+    request = { runId: randomUUID(), ticket: 'FAC-123', station: 'build', attempt: 2 };
   });
 
   it('should build the worker Job from the run and create it', async function () {

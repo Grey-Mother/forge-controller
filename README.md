@@ -119,10 +119,12 @@ the cluster `kubectl` happens to be on.
 
 Concurrency step 3 (Create) from the design: one worker Job per run, safe to repeat.
 
-- `src/runner/job-name.ts`: `jobName({ ticket, station, attempt })` is `<ticket>-<station>-<attempt>`
-  in lower case (characters a DNS-1123 label cannot hold become `-`), cut to fit, then `-` and 8 hex
-  characters of a sha256 of the raw run, 63 characters at most. The same run always gets the same
-  name; the hash keeps runs that sanitize or cut alike (`GM_42` and `GM-42`) apart.
+- `src/runner/job-name.ts`: `jobName({ runId, ticket, station, attempt })` is
+  `<ticket>-<station>-<attempt>-<run id>` in lower case (characters a DNS-1123 label cannot hold
+  become `-`), cut to fit, then `-` and 8 hex characters of a sha256 of the raw run, 63 characters
+  at most. A long ticket or station cuts the run id short; the hash still covers all of it. The
+  same run always gets the same name; the hash keeps runs that sanitize or cut alike (`GM_42` and
+  `GM-42`) apart.
 - `src/runner/job-creator.ts`: `JobCreator.createForStation(run)` builds the worker Job (env
   `FORGE_TICKET`, `FORGE_STATION`, `FORGE_ATTEMPT`; the template's worker image) and creates it. A Job
   that already exists (409) resolves `{ name, created: false }`: a redelivered message starts no
