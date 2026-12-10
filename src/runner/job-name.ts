@@ -3,8 +3,9 @@ import { StationJobRequest } from './runner.types';
 import { createHash } from 'crypto';
 
 // NOTE: JSON keeps the parts apart, so ('a-b', 'c') and ('a', 'b-c') hash differently.
+// NOTE: a UUID's case carries no meaning, so the same run id in either case gets the same hash.
 function runHash({ ticket, station, attempt, runId }: StationJobRequest): string {
-  const key: string = JSON.stringify([ticket, station, attempt, runId]);
+  const key: string = JSON.stringify([ticket, station, attempt, runId.toLowerCase()]);
   const digest: string = createHash(WorkerJob.NAME_HASH_ALGORITHM)
     .update(key)
     .digest(WorkerJob.NAME_HASH_ENCODING);

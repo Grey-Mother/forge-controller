@@ -205,6 +205,24 @@ describe('JobsRepository', function () {
       ).toEqual([{ name: 'worker', image: 'busybox' }]);
     });
 
+    it('should make no Job when neither the run nor the template gives an image', function () {
+      const bare = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: { template: { spec: { containers: [] } } },
+        }),
+      );
+
+      expect(() => bare.buildWorkerJob({ name: 'a', ttlSecondsAfterFinished: 60 })).toThrow(
+        "Worker Job 'a' has no image",
+      );
+    });
+
     it('should keep a template env var whose name is an Object.prototype key', function () {
       const proto = new JobsRepository(
         api as unknown as BatchV1Api,

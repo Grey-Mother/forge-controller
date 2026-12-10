@@ -124,19 +124,22 @@ Concurrency step 3 (Create) from the design: one worker Job per run, safe to rep
   become `-`), cut to fit, then `-` and 8 hex characters of a sha256 of the raw run, 63 characters
   at most. A long ticket or station cuts the run id short; the hash still covers all of it. The
   same run always gets the same name; the hash keeps runs that sanitize or cut alike (`GM_42` and
-  `GM-42`) apart.
-- `src/runner/job-creator.ts`: `JobCreator.createForStation(run)` builds the worker Job (env
-  `FORGE_RUN_ID`, `FORGE_TICKET`, `FORGE_STATION`, `FORGE_ATTEMPT`; the `<prefix>/run-id` label on
-  the Job and pod; the template's worker image) and creates it. A Job
-  that already exists (409) resolves `{ name, created: false }`: a redelivered message starts no
-  second worker and the caller commits. Any other error is thrown, with nothing created. This holds
-  while the Job exists: once Kubernetes removes a finished Job (`K8S_JOB_TTL_AFTER_FINISHED_SECONDS`),
-  a redelivery of the same run would create it again.
+  `GM-42`) apart. The run id is a UUID, so its case does not change the name.
+- `src/runner/job-creator.ts`: `JobCreator.createForStation(run)` rejects a run id that is not a
+  UUID (`BadRequestError`), then builds the worker Job (env `FORGE_RUN_ID`, `FORGE_TICKET`,
+  `FORGE_STATION`, `FORGE_ATTEMPT`; the `<prefix>/run-id` label on the Job and pod; the template's
+  worker image, which the template must give; `activeDeadlineSeconds` from its config, so a pod that
+  never starts fails instead of holding a worker slot) and creates it. A Job that already exists
+  (409) and carries the same run id resolves `{ name, created: false }`: a redelivered message
+  starts no second worker and the caller commits. A 409 for a Job that is gone, being deleted or of
+  another run is thrown as `ConflictError`, so the message is retried. Any other error is thrown.
+  This holds while the Job exists: once Kubernetes removes a finished Job
+  (`K8S_JOB_TTL_AFTER_FINISHED_SECONDS`), a redelivery of the same run would create it again.
 
 The worker's credentials are a Secret provisioned at deploy time, referenced from the `worker`
 container of the Job template (`envFrom: [{ secretRef: { name: ... } }]`). The controller never reads
 or writes Secrets, so its RBAC is unchanged. A missing Secret leaves the pod in
-`CreateContainerConfigError`, and the Job counts as running until it is removed.
+`CreateContainerConfigError`, and the Job counts as running until its `activeDeadlineSeconds` fails it.
 
 ## Ticket check
 

@@ -31,6 +31,12 @@ describe('jobName', function () {
     expect(second).toBe(first);
   });
 
+  it('should give the same name for the same run id in either case', function () {
+    const upper: string = jobName({ ...request, runId: runId.toUpperCase() });
+
+    expect(upper).toBe(jobName(request));
+  });
+
   it.each([
     { label: 'run id', change: { runId: '9f0c1a2b-3d4e-4f50-8a6b-7c8d9e0f1a2b' } },
     { label: 'attempt', change: { attempt: 3 } },

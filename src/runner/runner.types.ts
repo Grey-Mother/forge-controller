@@ -14,4 +14,6 @@ export interface StationJobResult {
 
 export interface JobCreatorConfig {
   ttlSecondsAfterFinished: number;
+  // NOTE: a pod that never starts (bad image, missing Secret) fails after this instead of holding a slot.
+  activeDeadlineSeconds: number;
 }

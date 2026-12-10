@@ -3,7 +3,7 @@ import { LabelKeys, labelKeys } from '../../src/integrations/k8s/k8s.labels';
 import { ApiException, BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { JobCreator } from '../../src/runner/job-creator';
-import { ConflictError } from '../../src/helpers/errors';
+import { BadRequestError, ConflictError } from '../../src/helpers/errors';
 import { jobName } from '../../src/runner/job-name';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID } from 'crypto';
@@ -15,6 +15,8 @@ vi.mock('../../src/helpers/logger', () => ({
 }));
 
 const TTL_SECONDS: number = 3600;
+const DEADLINE_SECONDS: number = 7200;
+const CONFIG = { ttlSecondsAfterFinished: TTL_SECONDS, activeDeadlineSeconds: DEADLINE_SECONDS };
 const LABEL_PREFIX: string = 'forge';
 const TEMPLATE: V1Job = {
   apiVersion: 'batch/v1',
@@ -38,6 +40,7 @@ interface JobsMock {
   labels: LabelKeys;
   buildWorkerJob: Mock<(spec: { name: string }) => V1Job>;
   create: Mock<(job: V1Job) => Promise<V1Job>>;
+  get: Mock<(name: string) => Promise<V1Job | undefined>>;
 }
 
 function mockJobs(): JobsMock {
@@ -45,6 +48,7 @@ function mockJobs(): JobsMock {
     labels: labelKeys(LABEL_PREFIX),
     buildWorkerJob: vi.fn((spec: { name: string }): V1Job => ({ metadata: { name: spec.name } })),
     create: vi.fn(async (job: V1Job): Promise<V1Job> => job),
+    get: vi.fn(async (): Promise<V1Job | undefined> => undefined),
   };
 
   return jobs;
@@ -64,7 +68,7 @@ describe('JobCreator', function () {
 
   beforeEach(function () {
     jobs = mockJobs();
-    creator = new JobCreator(jobs, { ttlSecondsAfterFinished: TTL_SECONDS });
+    creator = new JobCreator(jobs, CONFIG);
     runId = randomUUID();
     request = { runId, ticket: 'FAC-123', station: 'build', attempt: 2 };
   });
@@ -84,6 +88,7 @@ describe('JobCreator', function () {
       },
       labels: { 'forge/run-id': runId },
       ttlSecondsAfterFinished: TTL_SECONDS,
+      activeDeadlineSeconds: DEADLINE_SECONDS,
     });
 
     expect(jobs.create).toHaveBeenCalledWith({ metadata: { name } });
@@ -94,6 +99,7 @@ describe('JobCreator', function () {
     const conflict: ConflictError = new ConflictError(`Job '${name}' already exists`);
 
     jobs.create.mockResolvedValueOnce({ metadata: { name } }).mockRejectedValueOnce(conflict);
+    jobs.get.mockResolvedValue({ metadata: { name, labels: { 'forge/run-id': runId } } });
 
     const first: StationJobResult = await creator.createForStation(request);
     const second: StationJobResult = await creator.createForStation({ ...request });
@@ -101,6 +107,51 @@ describe('JobCreator', function () {
     expect(first).toEqual({ name, created: true });
     expect(second).toEqual({ name, created: false });
     expect(jobs.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('should give the same Job to the same run id in another case', async function () {
+    const upper: StationJobRequest = { ...request, runId: runId.toUpperCase() };
+    const result: StationJobResult = await creator.createForStation(upper);
+
+    expect(result.name).toBe(jobName(request));
+    expect(jobs.buildWorkerJob.mock.calls[0][0]).toMatchObject({
+      env: { FORGE_RUN_ID: runId },
+      labels: { 'forge/run-id': runId },
+    });
+  });
+
+  it.each([
+    { label: 'not a UUID', runId: 'run:42/retry' },
+    { label: 'too long for a label', runId: `${randomUUID()}-${randomUUID()}` },
+  ])('should reject a run id that is $label before building', async function ({ runId: bad }) {
+    const result: Promise<StationJobResult> = creator.createForStation({ ...request, runId: bad });
+
+    await expect(result).rejects.toBeInstanceOf(BadRequestError);
+    expect(jobs.buildWorkerJob).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'gone', existing: (): V1Job | undefined => undefined },
+    {
+      label: 'being deleted',
+      existing: (id: string): V1Job => ({
+        metadata: { deletionTimestamp: new Date(), labels: { 'forge/run-id': id } },
+      }),
+    },
+    {
+      label: 'of another run',
+      existing: (): V1Job => ({ metadata: { labels: { 'forge/run-id': randomUUID() } } }),
+    },
+  ])('should throw on 409 when the existing Job is $label', async function ({ existing }) {
+    const name: string = jobName(request);
+
+    jobs.create.mockRejectedValue(new ConflictError(`Job '${name}' already exists`));
+    jobs.get.mockResolvedValue(existing(runId));
+
+    const result: Promise<StationJobResult> = creator.createForStation(request);
+
+    await expect(result).rejects.toBeInstanceOf(ConflictError);
+    expect(jobs.get).toHaveBeenCalledWith(name);
   });
 
   it.each([
@@ -129,11 +180,16 @@ describe('JobCreator', function () {
 
   describe('with the real JobsRepository', function () {
     let createNamespacedJob: Mock<(args: { body: V1Job }) => Promise<V1Job>>;
+    let readNamespacedJob: Mock<(args: { name: string }) => Promise<V1Job>>;
     let real: JobCreator;
 
     beforeEach(function () {
       createNamespacedJob = vi.fn(async ({ body }: { body: V1Job }): Promise<V1Job> => body);
-      const batchApi: BatchV1Api = { createNamespacedJob } as unknown as BatchV1Api;
+      readNamespacedJob = vi.fn();
+      const batchApi: BatchV1Api = {
+        createNamespacedJob,
+        readNamespacedJob,
+      } as unknown as BatchV1Api;
       const repository: JobsRepository = new JobsRepository(
         batchApi,
         'grey-mother',
@@ -142,7 +198,7 @@ describe('JobCreator', function () {
         () => TEMPLATE,
       );
 
-      real = new JobCreator(repository, { ttlSecondsAfterFinished: TTL_SECONDS });
+      real = new JobCreator(repository, CONFIG);
     });
 
     it('should send the run env and run-id label next to the template image and Secret', async function () {
@@ -153,6 +209,7 @@ describe('JobCreator', function () {
       const body: V1Job = createNamespacedJob.mock.calls[0][0].body;
 
       expect(body.metadata?.name).toBe(name);
+      expect(body.spec?.activeDeadlineSeconds).toBe(DEADLINE_SECONDS);
       expect(body.metadata?.labels).toEqual({
         'forge/run-id': runId,
         'forge/managed-by': 'runner-controller',
@@ -179,6 +236,9 @@ describe('JobCreator', function () {
       const conflict: ApiException<string> = apiError(HttpStatusCodes.CONFLICT);
 
       createNamespacedJob.mockRejectedValue(conflict);
+      readNamespacedJob.mockResolvedValue({
+        metadata: { name, labels: { 'forge/run-id': runId } },
+      });
 
       const result: StationJobResult = await real.createForStation(request);
 
