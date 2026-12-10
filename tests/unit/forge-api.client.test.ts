@@ -1,4 +1,8 @@
-import { ForgeApiClient } from '../../src/integrations/forge-api/forge-api.client';
+import {
+  ForgeApiClient,
+  ForgeApiError,
+  InvalidTicketIdError,
+} from '../../src/integrations/forge-api/forge-api.client';
 import http, { IncomingMessage, Server, ServerResponse } from 'http';
 import { AddressInfo } from 'net';
 import { vi } from 'vitest';
@@ -52,9 +56,18 @@ beforeEach(function () {
 
 describe('ForgeApiClient.getTicket', function () {
   it('should GET /v1/tickets/{id} with X-Request-Id and no Authorization', async function () {
-    handler = reply(200, { id: ID, key: 'GM-123' });
+    const ticket = {
+      id: ID,
+      key: 'GM-123',
+      title: 't',
+      status: 'ready',
+      repositories: [],
+      tags: [],
+    };
 
-    await expect(client().getTicket(ID, 'station.requested-0-42')).resolves.toBe('found');
+    handler = reply(200, ticket);
+
+    await expect(client().getTicket(ID, 'station.requested-0-42')).resolves.toEqual(ticket);
     expect(requests).toHaveLength(1);
     expect(requests[0].method).toBe('GET');
     expect(requests[0].url).toBe(`/v1/tickets/${ID}`);
@@ -62,69 +75,74 @@ describe('ForgeApiClient.getTicket', function () {
     expect(requests[0].headers['x-request-id']).toBe('station.requested-0-42');
   });
 
-  it("should map forge-api's missing-ticket 404 to not_found", async function () {
+  it("should resolve undefined for forge-api's missing-ticket 404", async function () {
     handler = reply(404, { description: `Ticket '${MISSING}' does not exist` });
 
-    await expect(client().getTicket(MISSING, 'r1')).resolves.toBe('not_found');
+    await expect(client().getTicket(MISSING, 'r1')).resolves.toBeUndefined();
   });
 
-  it("should map forge-api's unknown-route 404 to unavailable", async function () {
+  it("should map forge-api's unknown-route 404 to a ForgeApiError", async function () {
     // e.g. FORGE_API_URL with a wrong path prefix: same error shape, but not about the ticket.
     handler = reply(404, {
       description: `The requested endpoint 'GET /api/v1/tickets/${MISSING}' does not exist`,
     });
 
-    await expect(client().getTicket(MISSING, 'r1')).resolves.toBe('unavailable');
+    await expect(client().getTicket(MISSING, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({ status: 404, ticketId: MISSING }),
       'forge-api ticket lookup failed',
     );
   });
 
-  it('should map a missing-ticket 404 for another id to unavailable', async function () {
+  it('should map a missing-ticket 404 for another id to a ForgeApiError', async function () {
     handler = reply(404, { description: `Ticket '${ID}' does not exist` });
 
-    await expect(client().getTicket(MISSING, 'r1')).resolves.toBe('unavailable');
+    await expect(client().getTicket(MISSING, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
   });
 
-  it('should map a 404 without the forge-api error body to unavailable', async function () {
+  it('should map a 404 without the forge-api error body to a ForgeApiError', async function () {
     // e.g. a wrong base URL or an ingress with no route: dropping the message would be wrong.
     handler = (_req, res) => {
       res.writeHead(404, { 'Content-Type': 'text/html' });
       res.end('<html>404 Not Found</html>');
     };
 
-    await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
+    await expect(client().getTicket(ID, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({ status: 404, ticketId: ID }),
       'forge-api ticket lookup failed',
     );
   });
 
-  it.each([500, 503])('should map %i to unavailable', async function (status) {
+  it.each([500, 503])('should map %i to a ForgeApiError', async function (status) {
     handler = reply(status, { description: 'Internal Server Error' });
 
-    await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
+    await expect(client().getTicket(ID, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ status, description: 'Internal Server Error' }),
       'forge-api ticket lookup failed',
     );
   });
 
-  it.each([401, 403])('should map %i to unavailable, logged as an error', async function (status) {
-    handler = reply(status, { description: 'no' });
+  it.each([401, 403])(
+    'should map %i to a ForgeApiError, logged as an error',
+    async function (status) {
+      handler = reply(status, { description: 'no' });
 
-    await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ status }),
-      'forge-api ticket lookup failed',
-    );
-  });
+      await expect(client().getTicket(ID, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ status }),
+        'forge-api ticket lookup failed',
+      );
+    },
+  );
 
-  it('should map a timeout to unavailable', async function () {
+  it('should map a timeout to a ForgeApiError', async function () {
     handler = () => {}; // never answers
 
-    await expect(client({ timeoutMs: 50 }).getTicket(ID, 'r1')).resolves.toBe('unavailable');
+    await expect(client({ timeoutMs: 50 }).getTicket(ID, 'r1')).rejects.toBeInstanceOf(
+      ForgeApiError,
+    );
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({
         ticketId: ID,
@@ -136,7 +154,7 @@ describe('ForgeApiClient.getTicket', function () {
     );
   });
 
-  it('should map a refused connection to unavailable', async function () {
+  it('should map a refused connection to a ForgeApiError', async function () {
     const closed: Server = http.createServer();
 
     await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
@@ -144,27 +162,29 @@ describe('ForgeApiClient.getTicket', function () {
 
     await new Promise((resolve) => closed.close(resolve));
 
-    await expect(client({ baseUrl: `http://127.0.0.1:${port}` }).getTicket(ID, 'r1')).resolves.toBe(
-      'unavailable',
-    );
+    await expect(
+      client({ baseUrl: `http://127.0.0.1:${port}` }).getTicket(ID, 'r1'),
+    ).rejects.toBeInstanceOf(ForgeApiError);
   });
 
   it('should never log the request config when forge-api does not answer', async function () {
     handler = () => {}; // never answers
 
-    await client({ timeoutMs: 50 }).getTicket(ID, 'r1');
-    await client({ baseUrl: 'http://127.0.0.1:1' }).getTicket(ID, 'r1');
+    await expect(client({ timeoutMs: 50 }).getTicket(ID, 'r1')).rejects.toThrow(ForgeApiError);
+    await expect(client({ baseUrl: 'http://127.0.0.1:1' }).getTicket(ID, 'r1')).rejects.toThrow(
+      ForgeApiError,
+    );
 
     expect(logger.warn).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('headers');
   });
 
   it.each(['', '.', '..', 'GM-123', '../admin?x=1', `${ID}/x`, ` ${ID}`])(
-    'should treat the id %j as invalid without calling forge-api',
+    'should reject the id %j as invalid without calling forge-api',
     async function (id) {
       handler = reply(200, {});
 
-      await expect(client().getTicket(id, 'r1')).resolves.toBe('invalid');
+      await expect(client().getTicket(id, 'r1')).rejects.toBeInstanceOf(InvalidTicketIdError);
       expect(requests).toHaveLength(0);
     },
   );
@@ -172,48 +192,60 @@ describe('ForgeApiClient.getTicket', function () {
   it('should accept an upper-case UUID', async function () {
     handler = reply(200, { id: ID });
 
-    await expect(client().getTicket(ID.toUpperCase(), 'r1')).resolves.toBe('found');
+    await expect(client().getTicket(ID.toUpperCase(), 'r1')).resolves.toEqual({ id: ID });
   });
 
-  it('should map a 2xx without a JSON object body to unavailable', async function () {
+  it('should map a 2xx without a JSON object body to a ForgeApiError', async function () {
     // e.g. a catch-all page at a wrong base URL.
     handler = (_req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end('<html>app</html>');
     };
 
-    await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
+    await expect(client().getTicket(ID, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
   });
 
   it.each([
     ['an empty object', {}],
     ['another ticket', { id: '0b7d2c1e-5f3a-4e8b-9c6d-1a2b3c4d5e6f' }],
     ['a non-string id', { id: 1 }],
-  ])('should map a 2xx with %s to unavailable, logged as an error', async function (_name, body) {
-    handler = reply(200, body);
+  ])(
+    'should map a 2xx with %s to a ForgeApiError, logged as an error',
+    async function (_name, body) {
+      handler = reply(200, body);
 
-    await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 200 }),
-      'forge-api ticket lookup failed',
-    );
-  });
+      await expect(client().getTicket(ID, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 200 }),
+        'forge-api ticket lookup failed',
+      );
+    },
+  );
 
-  it('should map a 404 whose description is not a string to unavailable', async function () {
+  it('should map a 404 whose description is not a string to a ForgeApiError', async function () {
     handler = reply(404, { description: 1 });
 
-    await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
+    await expect(client().getTicket(ID, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
   });
 
-  it('should map a 400 to unavailable, logged as an error', async function () {
+  it('should map a 400 to a ForgeApiError, logged as an error', async function () {
     // The id is checked first, so a 400 means the request itself is wrong (a controller bug).
     handler = reply(400, { description: 'no' });
 
-    await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
+    await expect(client().getTicket(ID, 'r1')).rejects.toBeInstanceOf(ForgeApiError);
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({ status: 400, description: 'no' }),
       'forge-api ticket lookup failed',
     );
+  });
+
+  it('should put the status and description on the ForgeApiError', async function () {
+    handler = reply(503, { description: 'Service Unavailable' });
+
+    await expect(client().getTicket(ID, 'r1')).rejects.toMatchObject({
+      name: 'ForgeApiError',
+      details: { status: 503, description: 'Service Unavailable' },
+    });
   });
 
   it('should reject with the abort reason when the caller cancels a lookup in flight', async function () {

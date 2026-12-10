@@ -120,19 +120,20 @@ the cluster `kubectl` happens to be on.
 Validation step 2 from the design asks forge-api (greymother-api) whether the ticket a
 `station.requested` message names exists.
 
-- `src/integrations/forge-api/forge-api.client.ts`: `getTicket(id, requestId)` calls forge-api's
-  `getTicketById`, `GET /v1/tickets/{id}` (a UUID), with `X-Request-Id` and no auth. It answers
-  `found` (a 2xx with a JSON object body), `not_found` (a 404 whose `{ description }` is
-  forge-api's `Ticket '<id>' does not exist`), `invalid` (an id that is not a UUID, without calling
-  forge-api) or `unavailable` (everything else: timeout, connection error, 5xx, any other 4xx, any
-  other 404, such as forge-api's unknown-route 404 or an ingress's page, or a 2xx without a JSON
-  object).
+- `src/integrations/forge-api/forge-api.client.ts`: `getTicket(id, requestId, signal?)` calls
+  forge-api's `getTicketById`, `GET /v1/tickets/{id}` (a UUID), with `X-Request-Id` and no auth.
+  - Returns the ticket for a 2xx whose body is that ticket (same `id`).
+  - Returns `undefined` for a 404 whose `{ description }` is forge-api's
+    `Ticket '<id>' does not exist`.
+  - Throws `InvalidTicketIdError` for an id that is not a UUID, without calling forge-api.
+  - Throws `ForgeApiError` (logged) for everything else: timeout, connection error, 5xx, any other
+    4xx, any other 404 (forge-api's unknown-route 404, an ingress's page) and any other 2xx.
 - `src/runner/ticket-check.ts`: `TicketCheck.waitForTicket({ ticketId, requestId }, { signal, heartbeat, heartbeatIntervalMs })`
-  resolves `found` (go on to the next check), `not_found` (logged and counted; the Kafka loop
-  commits the message and creates no Job) or `invalid` (logged as a bad message, not counted, and
-  dropped the same way). While forge-api is unavailable it sleeps `RUNNER_RETRY_INTERVAL_MS` and
-  asks again, with nothing committed. `heartbeat` runs on its own timer for the whole check, as in
-  `waitForCapacity`.
+  resolves the ticket (go on to the next check) or `undefined`, which means drop the message: the
+  Kafka loop commits it and creates no Job. A missing ticket is logged and counted; an invalid id is
+  logged as a bad message and not counted. On any other error it sleeps `RUNNER_RETRY_INTERVAL_MS`
+  and asks again, with nothing committed. An abort (shutdown, rebalance) rejects with its reason.
+  `heartbeat` runs on its own timer for the whole check, as in `waitForCapacity`.
 
 Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_waiting{blocked_by="forge_api"}`
 (how many requests are waiting for forge-api to answer).
