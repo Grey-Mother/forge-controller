@@ -10,10 +10,11 @@ import { logger } from '../../helpers/logger';
  *   `Ticket '<id>' does not exist`; a malformed id is a 400 from the request validator.
  * - The route needs no auth, so no `Authorization` header is sent.
  *
- * Only that exact 404 counts as "not found", and only a 2xx with a JSON object as "found". forge-api
- * answers an unknown route (e.g. a base URL with a wrong path prefix) with a 404 of the same shape,
- * and an ingress with its own page: either would otherwise drop or pass every message. Everything
- * else is "unavailable": the design keeps the message for every failure except a missing ticket.
+ * Only that exact 404 counts as "not found", and only a 2xx whose body is that ticket (same `id`)
+ * as "found". forge-api answers an unknown route (e.g. a base URL with a wrong path prefix) with a
+ * 404 of the same shape, and an ingress or another service with its own answer: either would
+ * otherwise drop or pass every message. Everything else is "unavailable": the design keeps the
+ * message for every failure except a missing ticket.
  * An id that is not a UUID is "invalid", without asking forge-api (it would only answer 400).
  */
 export type TicketLookup = 'found' | 'not_found' | 'invalid' | 'unavailable';
@@ -69,7 +70,10 @@ export class ForgeApiClient {
     const { status, data } = response;
     const description: string | undefined = errorDescription(data);
 
-    if (status >= 200 && status < 300 && typeof data === 'object' && data !== null) return 'found';
+    // Found only when the body is the ticket asked for: a 2xx from anything else (a wrong base URL
+    // answering `200 {}`) would otherwise pass every message.
+    if (status >= 200 && status < 300 && ticketId(data)?.toLowerCase() === id.toLowerCase())
+      return 'found';
 
     if (status === 404 && description === `Ticket '${id}' does not exist`) return 'not_found';
 
@@ -80,6 +84,15 @@ export class ForgeApiClient {
 
     return 'unavailable';
   }
+}
+
+// The `id` of forge-api's Ticket body, if it has one.
+function ticketId(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+
+  const { id } = body as { id?: unknown };
+
+  return typeof id === 'string' ? id : undefined;
 }
 
 // forge-api's ErrorResponse: `{ description: string }`.

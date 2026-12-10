@@ -185,6 +185,20 @@ describe('ForgeApiClient.getTicket', function () {
     await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
   });
 
+  it.each([
+    ['an empty object', {}],
+    ['another ticket', { id: '0b7d2c1e-5f3a-4e8b-9c6d-1a2b3c4d5e6f' }],
+    ['a non-string id', { id: 1 }],
+  ])('should map a 2xx with %s to unavailable, logged as an error', async function (_name, body) {
+    handler = reply(200, body);
+
+    await expect(client().getTicket(ID, 'r1')).resolves.toBe('unavailable');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 200 }),
+      'forge-api ticket lookup failed',
+    );
+  });
+
   it('should map a 404 whose description is not a string to unavailable', async function () {
     handler = reply(404, { description: 1 });
 
