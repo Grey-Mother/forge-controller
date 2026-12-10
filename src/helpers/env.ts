@@ -45,6 +45,12 @@ const timerMs = makeValidator<number>((input: string): number => {
   return coerced;
 });
 
+// envalid's str() accepts ""; a topic name must not be empty.
+const nonEmptyStr = makeValidator<string>((input: string): string => {
+  if (!input) throw new Error('Expected a non-empty string');
+  return input;
+});
+
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
 // import (envalid prints a report + exits), preserving the original fail-fast contract. All values
@@ -64,6 +70,7 @@ const env = cleanEnv(process.env, {
   KAFKA_BASE_GROUP_ID: str(),
   KAFKA_SESSION_TIMEOUT: num(),
   KAFKA_IDLE_HEARTBEAT_INTERVAL: num(),
+  KAFKA_STATION_REQUESTED_TOPIC: nonEmptyStr(),
   K8S_NAMESPACE: str(),
   K8S_IN_CLUSTER: bool(),
   K8S_MANAGED_BY_LABEL: labelValue(),
@@ -73,6 +80,9 @@ const env = cleanEnv(process.env, {
   ENABLE_DEBUG_ROUTES: bool(),
   RUNNER_MAX_WORKERS: nonNegativeInt(), // 0 admits nothing (a pause)
   RUNNER_RETRY_INTERVAL_MS: timerMs(),
+  // Consume station.requested. Off until Job creation (GM-016): a found ticket is held, which
+  // stops consumption on the replica.
+  RUNNER_STATION_CONSUMER_ENABLED: bool(),
   FORGE_API_URL: url(),
   FORGE_API_TIMEOUT_MS: timerMs(),
 });

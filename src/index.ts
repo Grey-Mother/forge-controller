@@ -5,6 +5,10 @@ import { JobsRepository } from './integrations/k8s/k8s.jobs';
 import { PodsRepository } from './integrations/k8s/k8s.pods';
 import { loadJobTemplate } from './integrations/k8s/k8s.template';
 import { CapacityGate } from './runner/capacity';
+import { ForgeApiClient } from './integrations/forge-api/forge-api.client';
+import { TicketCheck } from './runner/ticket-check';
+import { createStationFlow } from './runner/station.flow';
+import { createStationConsumer } from './runner/station.consumer';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
@@ -67,6 +71,32 @@ async function startServer(clients: Client[]): Promise<void> {
   });
 
   logger.info(`Server listening on port: ${env.PORT}`);
+
+  if (!env.RUNNER_STATION_CONSUMER_ENABLED) {
+    logger.info('station.requested consumer disabled (RUNNER_STATION_CONSUMER_ENABLED=false)');
+
+    return;
+  }
+
+  const ticketCheck: TicketCheck = new TicketCheck(
+    new ForgeApiClient({
+      baseUrl: env.FORGE_API_URL,
+      timeoutMs: env.FORGE_API_TIMEOUT_MS,
+    }),
+    { retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS },
+  );
+  const stationConsumer = createStationConsumer({
+    topic: env.KAFKA_STATION_REQUESTED_TOPIC,
+    flow: createStationFlow(ticketCheck),
+    heartbeatIntervalMs: env.KAFKA_IDLE_HEARTBEAT_INTERVAL,
+    sessionTimeoutMs: env.KAFKA_SESSION_TIMEOUT,
+  });
+
+  // Registered before it connects, so a shutdown during startup still disconnects it. Before its
+  // first join completes, kafkajs sends no LeaveGroup; the broker drops the member at its session
+  // timeout instead.
+  clients.push(stationConsumer);
+  await stationConsumer.run();
 }
 
 void (async function run(): Promise<void> {

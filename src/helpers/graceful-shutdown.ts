@@ -17,6 +17,10 @@ interface Options {
 }
 
 let inProgress: boolean = false;
+// Set by register(), so a failure can start the same shutdown a signal does.
+let registered: Options | undefined;
+// 1 once a failure, not a signal, started the shutdown.
+let exitCode: number = 0;
 
 /**
  * Last-resort handler for the two fire-and-forget entry points below. Both own an `exit()` call,
@@ -31,6 +35,7 @@ function exitOnShutdownFailure(err: unknown): void {
 
 export function register(opts: Options): void {
   logger.info(`Setting graceful shutdown...`);
+  registered = opts;
 
   opts.events.forEach((event: string): void => {
     process.on(event.toUpperCase(), (): void => {
@@ -39,6 +44,31 @@ export function register(opts: Options): void {
       shutdown(opts).catch(exitOnShutdownFailure);
     });
   });
+}
+
+/**
+ * Stops the process after a failure it cannot recover from (e.g. a Kafka consumer kafkajs will not
+ * restart): the registered graceful shutdown, so the other clients and the HTTP server close too,
+ * then exit 1. Before register() it exits 1 at once. A shutdown already running owns the exit.
+ */
+export function shutdownOnFailure(reason: string): void {
+  if (inProgress) {
+    logger.info({ reason }, 'Graceful shutdown already in progress; it will exit');
+
+    return;
+  }
+
+  exitCode = 1;
+
+  if (!registered) {
+    logger.error({ reason }, 'Unrecoverable failure before graceful shutdown was set; exiting...');
+    exit(1);
+
+    return;
+  }
+
+  logger.error({ reason }, 'Unrecoverable failure; shutting down...');
+  shutdown(registered).catch(exitOnShutdownFailure);
 }
 
 export async function shutdown(opts: Options): Promise<void> {
@@ -113,7 +143,7 @@ async function onServerClosed(err: Error | undefined, clients: Client[]): Promis
   await closeClients(clients);
   logger.info(`Graceful shutdown has finished successfully...`);
 
-  exit(0);
+  exit(exitCode);
 }
 
 export async function closeClients(clients: Client[] = []): Promise<void> {

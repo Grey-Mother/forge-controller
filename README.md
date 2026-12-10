@@ -62,7 +62,8 @@ Kubernetes is the count, so the controller keeps no state.
 most one Job per replica.
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
-are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails) and
+are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails, `forge_api` when
+the ticket check gets no answer, `job_creation` while a found ticket is held until GM-016) and
 `forge_runner_admission_wait_seconds{outcome}` (histogram; `admitted` or `aborted`).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
@@ -138,6 +139,61 @@ Validation step 2 from the design asks forge-api (greymother-api) whether the ti
 Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_waiting{blocked_by="forge_api"}`
 (how many requests are waiting for forge-api to answer).
 
+## Station consumer
+
+`src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. It is off unless
+`RUNNER_STATION_CONSUMER_ENABLED` is `true` (chart: `runner.stationConsumerEnabled`, default
+`false`); leave it off until Job creation (GM-016) is in. When on, at boot it subscribes to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off and
+handles one message at a time. An offset is committed only when the flow says the message is done.
+A new consumer group (first deploy, a new group id, a CI branch's own group) starts at the end of
+the topic, so it does not replay old requests; requests sent before its first join are not
+processed. A group with a committed offset resumes from it.
+
+- The message is parsed with `src/runner/station.message.ts`: a JSON object with `run_id` and
+  `ticket_id` (UUIDs), `ticket_key` and `station` (1 to 63 letters, digits, `.`, `_` or `-`,
+  starting with a letter or digit), `attempt` (an integer from 0 to 1000) and `repositories` (a non-empty array of `owner/repo`). Other fields are ignored. The ticket
+  check looks the ticket up by `ticket_id`; `ticket_key` is logged. Example:
+
+  ```json
+  {
+    "run_id": "3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44",
+    "ticket_id": "9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07",
+    "ticket_key": "GM-42",
+    "station": "build",
+    "attempt": 1,
+    "repositories": ["grey-mother/forge", "grey-mother/agent"]
+  }
+  ```
+
+- Malformed (no value, over 64 KiB, not JSON, or not that shape): logged, counted in
+  `forge_runner_messages_malformed_total{reason}` (`empty`, `too_large`, `json`, `schema`) and
+  committed. It can never succeed. The schema is not confirmed with the producer yet: confirm it
+  before turning the consumer on, and alert on any increase of
+  `forge_runner_messages_malformed_total{reason="schema"}`, since a mismatch drops every message.
+- Valid: handed to the flow once a heartbeat confirms this replica still holds the partition. While
+  the flow waits, the consumer calls kafkajs's heartbeat every third of
+  `KAFKA_IDLE_HEARTBEAT_INTERVAL` (kafkajs sends one about once an interval), so the group does not
+  hand the partition to another replica. The offset is committed after the flow resolves, if the
+  partition is still assigned to this replica.
+- The partition is lost: a heartbeat reports a rebalance, a rejoin gave the partition to another
+  replica, or no heartbeat has been answered for `KAFKA_SESSION_TIMEOUT` minus two ticks. The flow
+  stops, nothing is committed, and kafkajs rejoins the group; the message is redelivered to whoever
+  holds the partition. `KAFKA_SESSION_TIMEOUT` must be at least `KAFKA_IDLE_HEARTBEAT_INTERVAL`
+  plus the 5 s fetch wait plus four ticks (30000 for the default 10000 interval), or the controller
+  does not start.
+- The flow fails: nothing is committed, `forge_runner_flow_failures_total` goes up, and kafkajs
+  retries the message, then restarts the consumer.
+- A consumer crash kafkajs will not restart from starts the graceful shutdown (clients and HTTP
+  server closed) and exits 1, so Kubernetes restarts the pod. During a shutdown already running,
+  that shutdown owns the exit.
+- Shutdown stops the in-flight flow first, then disconnects.
+
+The flow wired at boot (`src/runner/station.flow.ts`) runs the ticket check so far. A missing or
+invalid ticket is committed with no Job. A found ticket would go on to the concurrency check and Job
+creation (GM-015, GM-016), which are not built yet. Until they are, the message is held uncommitted
+and logged, and counted on `forge_runner_waiting{blocked_by="job_creation"}`. This stops consumption
+on that replica, which is why the consumer is off by default until GM-016. Nothing is dropped.
+
 ## Environment variables
 
 Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
@@ -163,6 +219,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`           | Consumer group prefix; CI appends the branch slug.                                        |
 | `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms).                                                      |
 | `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                   |
+| `KAFKA_STATION_REQUESTED_TOPIC`      | string | `forge.station.requested`          | Topic the runner consumes; one message asks for one worker Job.                           |
 | `K8S_NAMESPACE`                      | string | `grey-mother`                      | Namespace the worker Jobs run in.                                                         |
 | `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                      |
 | `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                   |
@@ -172,8 +229,9 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `K8S_JOB_TEMPLATE_PATH`              | string | `./local/worker-job-template.yaml` | Worker Job template; `/etc/forge/job-template/job.yaml` (ConfigMap mount) in the cluster. |
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
 | `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
+| `RUNNER_STATION_CONSUMER_ENABLED`    | bool   | `false`                            | Consume `station.requested`. Off until Job creation (GM-016); see above.                  |
 | `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full or forge-api is down. |
-| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; `http://greymother-api` in the cluster.              |
+| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; in the cluster, the chart's required `forgeApi.url`. |
 | `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                |
 
 Notes:
@@ -363,7 +421,7 @@ src/
     env.ts               # Typed env loader/validator
     logger.ts            # Pino logger
     graceful-shutdown.ts # Graceful shutdown handler
-  integrations/kafka/    # Generic Kafka consumer (station.requested, not wired yet)
+  integrations/kafka/    # Generic Kafka consumer (station.requested, started at boot)
   integrations/k8s/      # Kubernetes client, Jobs and Pods repositories
   runner/                # Capacity check (max_workers) and runner metrics
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator

@@ -6,11 +6,14 @@ const Names = {
   WAITING: 'forge_runner_waiting',
   ADMISSION_WAIT_SECONDS: 'forge_runner_admission_wait_seconds',
   TICKETS_NOT_FOUND: 'forge_runner_tickets_not_found_total',
+  MESSAGES_MALFORMED: 'forge_runner_messages_malformed_total',
+  FLOW_FAILURES: 'forge_runner_flow_failures_total',
 } as const;
 
 // global: no room under max_workers. k8s: the running-Job count failed (Kubernetes API).
 // forge_api: the ticket check got no answer.
-export type BlockedBy = 'global' | 'k8s' | 'forge_api';
+// job_creation: the ticket was found, but Job creation is not built yet (until GM-016).
+export type BlockedBy = 'global' | 'k8s' | 'forge_api' | 'job_creation';
 
 export type AdmissionOutcome = 'admitted' | 'aborted';
 
@@ -43,4 +46,19 @@ export const ticketsNotFoundCounter: Counter =
   new Counter({
     name: Names.TICKETS_NOT_FOUND,
     help: 'Requests dropped because forge-api has no such ticket',
+  });
+
+export const messagesMalformedCounter: Counter =
+  (register.getSingleMetric(Names.MESSAGES_MALFORMED) as Counter) ||
+  new Counter({
+    name: Names.MESSAGES_MALFORMED,
+    help: 'station.requested messages dropped because they could not be parsed',
+    labelNames: ['reason'],
+  });
+
+export const flowFailuresCounter: Counter =
+  (register.getSingleMetric(Names.FLOW_FAILURES) as Counter) ||
+  new Counter({
+    name: Names.FLOW_FAILURES,
+    help: 'station.requested flows that failed (not stopped); the message is redelivered',
   });

@@ -5,6 +5,8 @@
 #     without it.
 #   - The ConfigMap with the Job template, in the release's namespace (see jobs.templateConfigMap).
 #     The controller pod cannot start without it.
+#   - forge-api (greymother-api), reachable from the release's namespace. Set forgeApi.url; the
+#     chart refuses to install without it.
 
 # Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
 # for all its charts. A chart's own value wins when both are set.
@@ -38,6 +40,17 @@ kafka:
   groupId: forge-controller
   sessionTimeoutMs: 30000
   heartbeatIntervalMs: 10000
+  # The topic the controller consumes; one message asks for one worker Job.
+  stationRequestedTopic: forge.station.requested
+
+# forge-api (greymother-api), asked whether a request's ticket exists before its Job is created.
+forgeApi:
+  # Required: the forge-api Service as seen from the release's namespace, e.g.
+  # http://<release>-greymother-api.<namespace>:<port>. No default, so a wrong guess cannot hold
+  # every request at the ticket check.
+  url: ''
+  # Request timeout. A timeout counts as no answer, and the ticket check asks again later.
+  timeoutMs: 5000
 
 runner:
   # A Job is created only while fewer than this many of the controller's Jobs run. 0 creates
@@ -45,6 +58,9 @@ runner:
   maxWorkers: 10
   # How long a request waits before the controller counts the running Jobs again.
   retryIntervalMs: 15000
+  # Consume forge.station.requested. Leave off until Job creation (GM-016) is in: until then a
+  # request whose ticket exists is held uncommitted, which stops consumption on that replica.
+  stationConsumerEnabled: false
 
 # The Jobs the controller creates. They run in the release's namespace.
 jobs:
