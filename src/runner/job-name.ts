@@ -16,12 +16,10 @@ function runHash({ ticket, station, attempt }: StationJobRequest): string {
 
 // NOTE: never empty, since the attempt number always leaves a digit.
 function readablePrefix({ ticket, station, attempt }: StationJobRequest): string {
-  const { NAME_MAX_LENGTH, NAME_HASH_LENGTH, NAME_SEPARATOR } = WorkerJob;
-  const maxLength: number = NAME_MAX_LENGTH - NAME_HASH_LENGTH - NAME_SEPARATOR.length;
   const parts: string[] = [ticket, station, String(attempt)];
-  const joined: string = parts.join(NAME_SEPARATOR).toLowerCase();
-  const sanitized: string = joined.replace(WorkerJob.NAME_INVALID_CHARS, NAME_SEPARATOR);
-  const cut: string = sanitized.slice(0, maxLength);
+  const joined: string = parts.join(WorkerJob.NAME_SEPARATOR).toLowerCase();
+  const sanitized: string = joined.replace(WorkerJob.NAME_INVALID_CHARS, WorkerJob.NAME_SEPARATOR);
+  const cut: string = sanitized.slice(0, WorkerJob.NAME_PREFIX_MAX_LENGTH);
   const prefix: string = cut.replace(WorkerJob.NAME_EDGE_DASHES, Common.EMPTY_STRING);
 
   return prefix;

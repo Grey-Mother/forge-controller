@@ -3,8 +3,6 @@ import { WorkerJob } from '../../src/helpers/constants';
 import { jobName } from '../../src/runner/job-name';
 
 const DNS_1123_LABEL: RegExp = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
-const PREFIX_LENGTH: number =
-  WorkerJob.NAME_MAX_LENGTH - WorkerJob.NAME_HASH_LENGTH - WorkerJob.NAME_SEPARATOR.length;
 
 describe('jobName', function () {
   let request: StationJobRequest;
@@ -52,10 +50,13 @@ describe('jobName', function () {
   });
 
   it('should keep long runs that differ only in the tail apart', function () {
-    const first: string = jobName({ ticket: 'a'.repeat(60), station: 'build', attempt: 1 });
-    const second: string = jobName({ ticket: 'a'.repeat(60), station: 'test', attempt: 1 });
-    const firstPrefix: string = first.slice(0, PREFIX_LENGTH);
-    const secondPrefix: string = second.slice(0, PREFIX_LENGTH);
+    const longTicket: string = 'a'.repeat(WorkerJob.NAME_MAX_LENGTH);
+    const longBuild: StationJobRequest = { ticket: longTicket, station: 'build', attempt: 1 };
+    const longTest: StationJobRequest = { ticket: longTicket, station: 'test', attempt: 1 };
+    const first: string = jobName(longBuild);
+    const second: string = jobName(longTest);
+    const firstPrefix: string = first.slice(0, WorkerJob.NAME_PREFIX_MAX_LENGTH);
+    const secondPrefix: string = second.slice(0, WorkerJob.NAME_PREFIX_MAX_LENGTH);
 
     expect(secondPrefix).toBe(firstPrefix);
     expect(second).not.toBe(first);

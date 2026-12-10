@@ -1,7 +1,6 @@
 import { StationJobRequest, StationJobResult } from '../../src/runner/runner.types';
 import { ApiException, BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
-import { Common } from '../../src/helpers/constants';
 import { JobCreator } from '../../src/runner/job-creator';
 import { ConflictError } from '../../src/helpers/errors';
 import { jobName } from '../../src/runner/job-name';
@@ -79,23 +78,16 @@ describe('JobCreator', function () {
 
   it('should count an existing Job as created, so a redelivery starts no second worker', async function () {
     const name: string = jobName(request);
-    const existing: Set<string> = new Set();
+    const conflict: ConflictError = new ConflictError(`Job '${name}' already exists`);
 
-    jobs.create.mockImplementation(async (job: V1Job): Promise<V1Job> => {
-      const created: string = job.metadata?.name ?? Common.EMPTY_STRING;
-
-      if (existing.has(created)) throw new ConflictError(`Job '${created}' already exists`);
-      existing.add(created);
-
-      return job;
-    });
+    jobs.create.mockResolvedValueOnce({ metadata: { name } }).mockRejectedValueOnce(conflict);
 
     const first: StationJobResult = await creator.createForStation(request);
     const second: StationJobResult = await creator.createForStation({ ...request });
 
     expect(first).toEqual({ name, created: true });
     expect(second).toEqual({ name, created: false });
-    expect(existing).toEqual(new Set([name]));
+    expect(jobs.create).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -141,11 +133,13 @@ describe('JobCreator', function () {
     });
 
     it('should send the run env next to the template image and Secret reference', async function () {
+      const name: string = jobName(request);
+
       await real.createForStation(request);
 
-      const [{ body }] = createNamespacedJob.mock.calls[0];
+      const body: V1Job = createNamespacedJob.mock.calls[0][0].body;
 
-      expect(body.metadata?.name).toBe(jobName(request));
+      expect(body.metadata?.name).toBe(name);
       expect(body.spec?.template.spec?.containers).toEqual([
         {
           name: 'worker',
@@ -161,11 +155,14 @@ describe('JobCreator', function () {
     });
 
     it('should resolve created false when Kubernetes answers 409', async function () {
-      createNamespacedJob.mockRejectedValue(apiError(HttpStatusCodes.CONFLICT));
+      const name: string = jobName(request);
+      const conflict: ApiException<string> = apiError(HttpStatusCodes.CONFLICT);
+
+      createNamespacedJob.mockRejectedValue(conflict);
 
       const result: StationJobResult = await real.createForStation(request);
 
-      expect(result).toEqual({ name: jobName(request), created: false });
+      expect(result).toEqual({ name, created: false });
     });
   });
 });

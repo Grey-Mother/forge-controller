@@ -32,23 +32,28 @@ export class JobCreator {
       ttlSecondsAfterFinished: this.config.ttlSecondsAfterFinished,
     });
 
-    const created: boolean = await this.createUnlessExists(job, request);
+    const created: boolean = await this.createUnlessExists(job, name, request);
     const result: StationJobResult = { name, created };
 
     return result;
   }
 
-  private async createUnlessExists(job: V1Job, request: StationJobRequest): Promise<boolean> {
+  private async createUnlessExists(
+    job: V1Job,
+    name: string,
+    request: StationJobRequest,
+  ): Promise<boolean> {
     try {
       await this.jobs.create(job);
 
       return true;
     } catch (err) {
+      // NOTE: JobsRepository.create maps Kubernetes AlreadyExists (409) to ConflictError.
       if (!(err instanceof ConflictError)) throw err;
 
       // NOTE: the run's fields, since a cut or sanitized name cannot be matched to a ticket.
       logger.info(
-        { job: job.metadata?.name, ...request },
+        { job: name, ...request },
         'Worker Job already exists; the run counts as created',
       );
 

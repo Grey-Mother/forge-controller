@@ -31,6 +31,8 @@ export const WorkerJob = {
   NAME_HASH_ALGORITHM: 'sha256',
   NAME_HASH_ENCODING: 'hex',
   NAME_SEPARATOR: '-',
+  // NOTE: the room left for the readable part after '-' and the hash.
+  NAME_PREFIX_MAX_LENGTH: 54,
   // NOTE: runs of characters a DNS-1123 label cannot hold become one '-'.
   NAME_INVALID_CHARS: /[^a-z0-9]+/g,
   NAME_EDGE_DASHES: /^-+|-+$/g,
