@@ -99,6 +99,42 @@ describe('K8sController', function () {
     await expect(controller.createJob(ctx)).rejects.toBeInstanceOf(BadRequestError);
   });
 
+  it.each([
+    ['a label key with spaces', { labels: { 'bad key': 'x' } }],
+    ['a label key with a bad prefix', { labels: { 'Example.com/team': 'x' } }],
+    ['a label name over 63 characters', { labels: { ['a'.repeat(64)]: 'x' } }],
+    ['a label value with a slash', { labels: { team: 'a/b' } }],
+    ['a label value over 63 characters', { labels: { team: 'a'.repeat(64) } }],
+    ['the job-name label Kubernetes sets', { labels: { 'batch.kubernetes.io/job-name': 'x' } }],
+    ['an env name with a space', { env: { 'MY VAR': 'x' } }],
+    ['an env name starting with a digit', { env: { '1VAR': 'x' } }],
+    ['the env name "."', { env: { '.': 'x' } }],
+    ['the env name ".."', { env: { '..': 'x' } }],
+    ['an env name starting with ".."', { env: { '..FOO': 'x' } }],
+    ['an image with a space', { image: 'busybox latest' }],
+  ])('should reject %s with a 400', async function (_case, extra) {
+    const ctx = context({ body: { name: 'a', image: 'busybox', ...extra } });
+
+    await expect(controller.createJob(ctx)).rejects.toBeInstanceOf(BadRequestError);
+    expect(jobs.create).not.toHaveBeenCalled();
+  });
+
+  it('should accept prefixed label keys, empty label values and dotted env names', async function () {
+    jobs.countRunning.mockResolvedValue(0);
+    jobs.create.mockResolvedValue({ metadata: { name: 'a' }, status: {} });
+    const ctx = context({
+      body: {
+        name: 'a',
+        image: 'ghcr.io/org/img:1.0@sha256:abc',
+        labels: { 'forge.example.com/ticket': 'FAC-1', team: '' },
+        env: { 'my.var-1': 'x', _UNDER: 'y' },
+      },
+    });
+
+    await controller.createJob(ctx);
+    expect(ctx.status).toBe(HttpStatusCodes.CREATED);
+  });
+
   it('should reject an empty command or args with a 400', async function () {
     for (const extra of [{ command: [] }, { args: [] }]) {
       const ctx = context({ body: { name: 'a', image: 'busybox', ...extra } });

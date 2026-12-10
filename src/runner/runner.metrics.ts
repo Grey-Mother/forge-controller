@@ -1,13 +1,16 @@
-import { Gauge, Histogram, register } from 'prom-client';
+import { Counter, Gauge, Histogram, register } from 'prom-client';
 
 // Metric names from the design's "Configuration and metrics" table.
 const Names = {
   WORKERS_RUNNING: 'forge_runner_workers_running',
   WAITING: 'forge_runner_waiting',
   ADMISSION_WAIT_SECONDS: 'forge_runner_admission_wait_seconds',
+  TICKETS_NOT_FOUND: 'forge_runner_tickets_not_found_total',
 } as const;
 
-export type BlockedBy = 'global';
+// global: no room under max_workers. k8s: the running-Job count failed (Kubernetes API).
+// forge_api: the ticket check got no answer.
+export type BlockedBy = 'global' | 'k8s' | 'forge_api';
 
 export type AdmissionOutcome = 'admitted' | 'aborted';
 
@@ -22,7 +25,7 @@ export const waitingGauge: Gauge =
   (register.getSingleMetric(Names.WAITING) as Gauge) ||
   new Gauge({
     name: Names.WAITING,
-    help: '1 while the controller holds a request for lack of room, labelled with the blocking check',
+    help: 'Requests the controller is holding, labelled with the check they wait on',
     labelNames: ['blocked_by'],
   });
 
@@ -33,4 +36,11 @@ export const admissionWaitHistogram: Histogram =
     help: 'Time in seconds a request waited for capacity, labelled admitted or aborted',
     labelNames: ['outcome'],
     buckets: [0, 1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600],
+  });
+
+export const ticketsNotFoundCounter: Counter =
+  (register.getSingleMetric(Names.TICKETS_NOT_FOUND) as Counter) ||
+  new Counter({
+    name: Names.TICKETS_NOT_FOUND,
+    help: 'Requests dropped because forge-api has no such ticket',
   });

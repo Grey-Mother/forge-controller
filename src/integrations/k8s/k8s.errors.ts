@@ -12,6 +12,10 @@ export function hasStatus(err: unknown, code: number): boolean {
   return err instanceof ApiException && err.code === code;
 }
 
+export function isInputRejection(err: unknown): err is ApiException<unknown> {
+  return err instanceof ApiException && CLIENT_INPUT_CODES.has(err.code);
+}
+
 // The API server answers errors with a Status object; the client hands its body over as text.
 function statusMessage(body: unknown): string | undefined {
   try {
@@ -29,11 +33,12 @@ function statusMessage(body: unknown): string | undefined {
 }
 
 /**
- * Turns an API-server rejection of the caller's input into a 400 with the server's reason.
+ * Turns an API-server rejection of the caller's input into a 400 with the server's reason (a bad
+ * label selector, say). JobsRepository.create turns its own rejections into server errors first.
  * Anything else (403 from our own RBAC, 5xx, network errors) is left as is and answered with 500.
  */
 export function toAppError(err: unknown): AppError | undefined {
-  if (!(err instanceof ApiException) || !CLIENT_INPUT_CODES.has(err.code)) return undefined;
+  if (!isInputRejection(err)) return undefined;
 
   return new BadRequestError(
     statusMessage(err.body) ?? 'Kubernetes rejected the request',

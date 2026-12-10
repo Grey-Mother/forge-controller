@@ -15,17 +15,58 @@ export const podNameSchema = z
   .max(253)
   .regex(/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/, 'must be a lower-case RFC 1123 subdomain');
 
+// Everything below mirrors the API server's own checks on the fields a run controls, so a request
+// it would reject is a 400 here. A 422 that still comes back is about the Job template (server side).
+
+// A label key: an optional DNS-subdomain prefix and '/', then a name of up to 63 characters.
+const LABEL_NAME = /^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$/;
+const DNS_SUBDOMAIN = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/;
+// Kubernetes sets these on a Job's pods; a different value would not match the Job's selector.
+const RESERVED_LABEL_KEYS: ReadonlySet<string> = new Set([
+  'controller-uid',
+  'job-name',
+  'batch.kubernetes.io/controller-uid',
+  'batch.kubernetes.io/job-name',
+]);
+
+const labelKey = z
+  .string()
+  .refine((key) => {
+    const slash: number = key.lastIndexOf('/');
+    const prefix: string | undefined = slash === -1 ? undefined : key.slice(0, slash);
+    const name: string = key.slice(slash + 1);
+
+    return (
+      name.length <= 63 &&
+      LABEL_NAME.test(name) &&
+      (prefix === undefined || (prefix.length <= 253 && DNS_SUBDOMAIN.test(prefix)))
+    );
+  }, 'must be a Kubernetes label key ([prefix/]name)')
+  .refine((key) => !RESERVED_LABEL_KEYS.has(key), 'is set by Kubernetes on Job pods');
+
+const labelValue = z
+  .string()
+  .max(63)
+  .regex(/^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$/, 'must be a Kubernetes label value');
+
+// The strict rule every Kubernetes version accepts (newer ones allow more).
+// Kubernetes also rejects "." and names starting with "..".
+const envName = z
+  .string()
+  .regex(/^[-._a-zA-Z][-._a-zA-Z0-9]*$/, 'must be a valid environment variable name')
+  .refine((name) => name !== '.' && !name.startsWith('..'), 'must not be "." or start with ".."');
+
 export const listQuerySchema = z.object({ labelSelector: z.string().min(1).optional() }).strict();
 
 export const createJobSchema = z
   .object({
     name: dnsLabel,
-    image: z.string().min(1),
+    image: z.string().regex(/^\S+$/, 'must be a non-empty image reference without spaces'),
     // Non-empty: an empty array would replace the template's command/args with nothing.
     command: z.array(z.string()).min(1).optional(),
     args: z.array(z.string()).min(1).optional(),
-    env: z.record(z.string(), z.string()).optional(),
-    labels: z.record(z.string(), z.string()).optional(),
+    env: z.record(envName, z.string()).optional(),
+    labels: z.record(labelKey, labelValue).optional(),
     activeDeadlineSeconds: z.number().int().positive().optional(),
   })
   .strict();

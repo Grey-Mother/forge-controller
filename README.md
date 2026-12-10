@@ -23,7 +23,9 @@ Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). 
 - `GET /v1/k8s/running-count`: the capacity count (managed-by label, not Complete or Failed)
 - `POST /v1/k8s/jobs`: create a worker Job
   (`{ name, image, command?, args?, env?, labels?, activeDeadlineSeconds? }`). Answers
-  `429` with `Retry-After` when `RUNNER_MAX_WORKERS` Jobs are already running.
+  `429` with `Retry-After` when `RUNNER_MAX_WORKERS` Jobs are already running. Label keys and
+  values, env names and the image are checked as Kubernetes would (`400`); if Kubernetes still
+  rejects the Job, the worker Job template is at fault and the answer is a logged `500`.
 - `GET /v1/k8s/capacity`: the capacity decision (`admitted`, `running`, `maxWorkers`, `blockedBy`)
 - `DELETE /v1/k8s/jobs/:name`: delete a Job and its pods
 - `GET /v1/k8s/pods?labelSelector=` · `GET /v1/k8s/pods/:name`
@@ -59,8 +61,9 @@ Kubernetes is the count, so the controller keeps no state.
 `max_workers` is a soft limit: replicas do not coordinate, so the count can briefly exceed it by at
 most one Job per replica.
 
-Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (1 while a request
-waits) and `forge_runner_admission_wait_seconds{outcome}` (histogram; `admitted` or `aborted`).
+Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
+are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails) and
+`forge_runner_admission_wait_seconds{outcome}` (histogram; `admitted` or `aborted`).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
 
@@ -112,6 +115,29 @@ Locally, `K8S_IN_CLUSTER=false` and `KUBECONFIG` point at the kind cluster from 
 [Local Kubernetes (kind)](#local-kubernetes-kind)), so the debug `POST`/`DELETE` routes never reach
 the cluster `kubectl` happens to be on.
 
+## Ticket check
+
+Validation step 2 from the design asks forge-api (greymother-api) whether the ticket a
+`station.requested` message names exists.
+
+- `src/integrations/forge-api/forge-api.client.ts`: `getTicket(id, requestId, signal?)` calls
+  forge-api's `getTicketById`, `GET /v1/tickets/{id}` (a UUID), with `X-Request-Id` and no auth.
+  - Returns the ticket for a 2xx whose body is that ticket (same `id`).
+  - Returns `undefined` for a 404 whose `{ description }` is forge-api's
+    `Ticket '<id>' does not exist`.
+  - Throws `InvalidTicketIdError` for an id that is not a UUID, without calling forge-api.
+  - Throws `ForgeApiError` (logged) for everything else: timeout, connection error, 5xx, any other
+    4xx, any other 404 (forge-api's unknown-route 404, an ingress's page) and any other 2xx.
+- `src/runner/ticket-check.ts`: `TicketCheck.waitForTicket({ ticketId, requestId }, { signal, heartbeat, heartbeatIntervalMs })`
+  resolves the ticket (go on to the next check) or `undefined`, which means drop the message: the
+  Kafka loop commits it and creates no Job. A missing ticket is logged and counted; an invalid id is
+  logged as a bad message and not counted. On any other error it sleeps `RUNNER_RETRY_INTERVAL_MS`
+  and asks again, with nothing committed. An abort (shutdown, rebalance) rejects with its reason.
+  `heartbeat` runs on its own timer for the whole check, as in `waitForCapacity`.
+
+Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_waiting{blocked_by="forge_api"}`
+(how many requests are waiting for forge-api to answer).
+
 ## Environment variables
 
 Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
@@ -135,8 +161,8 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_HOST`                         | string | `<host-ip>:9092`                   | Kafka broker. Provided by ArgoCD outside local.                                           |
 | `KAFKA_ACKS`                         | number | `1`                                | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.                      |
 | `KAFKA_BASE_GROUP_ID`                | string | `forge-controller-local`           | Consumer group prefix; CI appends the branch slug.                                        |
-| `KAFKA_SESSION_TIMEOUT`              | number | `9000`                             | Kafka consumer session timeout (ms).                                                      |
-| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `3000`                             | Kafka consumer heartbeat interval (ms).                                                   |
+| `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms).                                                      |
+| `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                   |
 | `K8S_NAMESPACE`                      | string | `grey-mother`                      | Namespace the worker Jobs run in.                                                         |
 | `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                      |
 | `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                   |
@@ -146,7 +172,9 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `K8S_JOB_TEMPLATE_PATH`              | string | `./local/worker-job-template.yaml` | Worker Job template; `/etc/forge/job-template/job.yaml` (ConfigMap mount) in the cluster. |
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
 | `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
-| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full.                      |
+| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full or forge-api is down. |
+| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; `http://greymother-api` in the cluster.              |
+| `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                |
 
 Notes:
 

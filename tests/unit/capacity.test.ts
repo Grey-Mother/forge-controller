@@ -85,6 +85,31 @@ describe('CapacityGate', function () {
       expect(sleep).toHaveBeenCalledTimes(1);
     });
 
+    it('should report a failed count as waiting on k8s, not on the global limit', async function () {
+      const countRunning = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('API down'))
+        .mockResolvedValueOnce(2) // then full
+        .mockResolvedValue(0);
+      const seen: Array<[number, number]> = [];
+      const sleep = vi.fn(async () => {
+        seen.push([
+          await metricValue('forge_runner_waiting', { blocked_by: 'k8s' }),
+          await metricValue('forge_runner_waiting', { blocked_by: 'global' }),
+        ]);
+      });
+      const gate = new CapacityGate({ countRunning }, config, sleep);
+
+      await expect(gate.waitForCapacity()).resolves.toMatchObject({ admitted: true });
+      // [k8s, global] while asleep: first the API outage, then the full cluster.
+      expect(seen).toEqual([
+        [1, 0],
+        [0, 1],
+      ]);
+      expect(await metricValue('forge_runner_waiting', { blocked_by: 'k8s' })).toBe(0);
+      expect(await metricValue('forge_runner_waiting', { blocked_by: 'global' })).toBe(0);
+    });
+
     it('should record each wait once, as admitted or aborted', async function () {
       const admittedBefore: number = await admissionWaits('admitted');
       const abortedBefore: number = await admissionWaits('aborted');
@@ -109,6 +134,39 @@ describe('CapacityGate', function () {
 
       await expect(gate.waitForCapacity({ signal: controller.signal })).rejects.toThrow();
       expect(await metricValue('forge_runner_waiting', { blocked_by: 'global' })).toBe(0);
+    });
+
+    it('should count every request waiting at once on the waiting gauge', async function () {
+      const gauge = () => metricValue('forge_runner_waiting', { blocked_by: 'global' });
+      const wake: Array<() => void> = [];
+      let asleep!: () => void;
+      let nextAsleep = new Promise<void>((resolve) => (asleep = resolve));
+      const sleep = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            wake.push(resolve);
+            asleep();
+          }),
+      );
+      let running = 2; // full until a test step frees a slot
+      const gate = new CapacityGate({ countRunning: async () => running }, config, sleep);
+
+      const first = gate.waitForCapacity();
+      await nextAsleep;
+      nextAsleep = new Promise<void>((resolve) => (asleep = resolve));
+      const second = gate.waitForCapacity();
+      await nextAsleep;
+      expect(await gauge()).toBe(2);
+
+      running = 1;
+      wake[0]();
+      await expect(first).resolves.toMatchObject({ admitted: true });
+      // The other request is still held: the gauge must not drop to 0.
+      expect(await gauge()).toBe(1);
+
+      wake[1]();
+      await expect(second).resolves.toMatchObject({ admitted: true });
+      expect(await gauge()).toBe(0);
     });
 
     it('should really sleep retry_interval with the default sleep', async function () {

@@ -1,4 +1,4 @@
-import { cleanEnv, str, num, bool, makeValidator } from 'envalid';
+import { cleanEnv, str, num, bool, url, makeValidator } from 'envalid';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -35,6 +35,16 @@ const nonNegativeInt = makeValidator<number>((input: string): number => {
   return coerced;
 });
 
+// A timer delay in ms. At least 1: a 0 retry interval would loop with no pause, and a 0 timeout
+// means "none". At most 2^31-1: Node clamps a longer timer to 1ms, so it would fire at once.
+const MAX_TIMER_MS = 2_147_483_647;
+const timerMs = makeValidator<number>((input: string): number => {
+  const coerced = Number(input);
+  if (!Number.isInteger(coerced) || coerced < 1 || coerced > MAX_TIMER_MS)
+    throw new Error(`Expected an integer from 1 to ${MAX_TIMER_MS} (ms), got "${input}"`);
+  return coerced;
+});
+
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
 // import (envalid prints a report + exits), preserving the original fail-fast contract. All values
@@ -61,8 +71,10 @@ const env = cleanEnv(process.env, {
   K8S_JOB_TTL_AFTER_FINISHED_SECONDS: nonNegativeInt(),
   K8S_JOB_TEMPLATE_PATH: str(),
   ENABLE_DEBUG_ROUTES: bool(),
-  RUNNER_MAX_WORKERS: int(),
-  RUNNER_RETRY_INTERVAL_MS: int(),
+  RUNNER_MAX_WORKERS: nonNegativeInt(), // 0 admits nothing (a pause)
+  RUNNER_RETRY_INTERVAL_MS: timerMs(),
+  FORGE_API_URL: url(),
+  FORGE_API_TIMEOUT_MS: timerMs(),
 });
 
 export { env };
