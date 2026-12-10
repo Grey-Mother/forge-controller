@@ -253,7 +253,9 @@ describe('StationRequestedHandler', function () {
     await vi.waitFor(() => expect(flow).toHaveBeenCalled());
     control.signal?.addEventListener('abort', () => control.reject(control.signal?.reason));
 
-    await vi.advanceTimersByTimeAsync(CONFIG.sessionTimeoutMs - TICK_MS);
+    // One heartbeat interval early: a throttled heartbeat() resolves without reaching the broker.
+    const lostAfterMs: number = CONFIG.sessionTimeoutMs - HEARTBEAT_MS;
+    await vi.advanceTimersByTimeAsync(lostAfterMs - TICK_MS);
     expect(control.signal?.aborted).toBe(false);
 
     await vi.advanceTimersByTimeAsync(TICK_MS);
@@ -262,6 +264,54 @@ describe('StationRequestedHandler', function () {
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({ ticket: 'GM-42' }),
       'No heartbeat for a whole session; stopping the flow',
+    );
+  });
+
+  it('should send one heartbeat at a time while the broker is slow', async function () {
+    vi.useFakeTimers();
+    let answer: () => void = () => undefined;
+    const heartbeat = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { flow, control } = pendingFlow();
+    const handler = new StationRequestedHandler(flow, vi.fn().mockResolvedValue(undefined), CONFIG);
+
+    const handling = handler.handle(payload(valid, heartbeat));
+    await vi.advanceTimersByTimeAsync(TICK_MS * 5);
+    expect(heartbeat).toHaveBeenCalledTimes(1);
+
+    answer();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(heartbeat).toHaveBeenCalledTimes(2);
+
+    answer();
+    control.resolve();
+    await handling;
+  });
+
+  it('should not commit when the flow resolves after the partition was lost', async function () {
+    vi.useFakeTimers();
+    const revoked = Object.assign(new Error('rebalancing'), { type: 'REBALANCE_IN_PROGRESS' });
+    const commit = vi.fn();
+    const { flow, control } = pendingFlow();
+    const handler = new StationRequestedHandler(flow, commit, CONFIG);
+
+    const handling = handler.handle(payload(valid, vi.fn().mockRejectedValue(revoked)));
+    const outcome = expect(handling).rejects.toBe(revoked);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(control.signal?.aborted).toBe(true);
+
+    // The flow ignores the signal and finishes anyway.
+    control.resolve();
+
+    await outcome;
+    expect(commit).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ ticket: 'GM-42' }),
+      'Flow finished after it was stopped; offset not committed',
     );
   });
 

@@ -88,36 +88,53 @@ export class StationRequestedHandler {
     const lostPartition: AbortController = new AbortController();
     const signal: AbortSignal = AbortSignal.any([this.stopping.signal, lostPartition.signal]);
     const { heartbeatIntervalMs, sessionTimeoutMs } = this.config;
+    // kafkajs's heartbeat() resolves without sending anything within heartbeatIntervalMs of its last
+    // success, so a resolved call only proves a real heartbeat up to that long before. Give up one
+    // interval early, before the broker can have handed the partition to another replica.
+    const lostAfterMs: number = Math.max(0, sessionTimeoutMs - heartbeatIntervalMs);
     let lastBeat: number = Date.now();
+    // One heartbeat at a time: a slow broker would otherwise pile up a request every tick.
+    let beating: boolean = false;
     const heartbeat: NodeJS.Timeout = setInterval(
       (): void => {
-        payload.heartbeat().then(
-          (): void => {
-            lastBeat = Date.now();
-          },
-          (err: unknown): void => {
-            if (isRebalance(err)) {
-              logger.warn({ ...log, ticket, err }, 'Partition revoked mid-flow; stopping the flow');
-              lostPartition.abort(err);
+        if (beating) return;
 
-              return;
-            }
+        beating = true;
+        payload
+          .heartbeat()
+          .then(
+            (): void => {
+              lastBeat = Date.now();
+            },
+            (err: unknown): void => {
+              if (isRebalance(err)) {
+                logger.warn(
+                  { ...log, ticket, err },
+                  'Partition revoked mid-flow; stopping the flow',
+                );
+                lostPartition.abort(err);
 
-            // Past the session timeout the broker has given the partition to another replica.
-            if (Date.now() - lastBeat >= sessionTimeoutMs) {
-              logger.error(
-                { ...log, ticket, err },
-                'No heartbeat for a whole session; stopping the flow',
-              );
-              lostPartition.abort(err);
+                return;
+              }
 
-              return;
-            }
+              // About a session without a heartbeat: the broker is about to give the partition away.
+              if (Date.now() - lastBeat >= lostAfterMs) {
+                logger.error(
+                  { ...log, ticket, err },
+                  'No heartbeat for a whole session; stopping the flow',
+                );
+                lostPartition.abort(err);
 
-            // kafkajs retries on its own; a single missed heartbeat is not fatal.
-            logger.warn({ ...log, ticket, err }, 'Heartbeat failed while the flow waits');
-          },
-        );
+                return;
+              }
+
+              // kafkajs retries on its own; a single missed heartbeat is not fatal.
+              logger.warn({ ...log, ticket, err }, 'Heartbeat failed while the flow waits');
+            },
+          )
+          .finally((): void => {
+            beating = false;
+          });
       },
       Math.max(MIN_TICK_MS, Math.floor(heartbeatIntervalMs / 3)),
     );
@@ -138,6 +155,14 @@ export class StationRequestedHandler {
       throw err;
     } finally {
       clearInterval(heartbeat);
+    }
+
+    // The flow finished, but shutdown or a lost partition came first: another replica may already
+    // own the message, so leave it uncommitted for whoever does.
+    if (signal.aborted) {
+      logger.info({ ...log, ticket }, 'Flow finished after it was stopped; offset not committed');
+
+      throw signal.reason;
     }
 
     // kafkajs skips a commit silently once it is stopping; the message is then redelivered.

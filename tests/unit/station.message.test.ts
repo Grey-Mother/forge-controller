@@ -22,6 +22,18 @@ describe('parseStationRequested', function () {
     });
   });
 
+  it('should accept ids forge-api accepts that are not RFC version/variant UUIDs', function () {
+    const ids = {
+      run_id: '00000000-0000-0000-0000-000000000000',
+      ticket_id: '9b2e6c1d-0a3f-4c8b-ce7d-5f4a2b1c9d07',
+    };
+
+    expect(parseStationRequested(encode({ ...valid, ...ids }))).toEqual({
+      success: true,
+      data: { ...valid, ...ids },
+    });
+  });
+
   it.each([null, Buffer.alloc(0)])('should reject %j as empty', function (value) {
     expect(parseStationRequested(value)).toMatchObject({ success: false, reason: 'empty' });
   });
@@ -58,6 +70,10 @@ describe('parseStationRequested', function () {
     ['empty repositories', { ...valid, repositories: [] }],
     ['a repository that is not owner/repo', { ...valid, repositories: ['forge'] }],
     ['a non-string repository', { ...valid, repositories: [42] }],
+    ['a ".." repository', { ...valid, repositories: ['../..'] }],
+    ['a "." owner', { ...valid, repositories: ['./forge'] }],
+    ['a ".." repo name', { ...valid, repositories: ['grey-mother/..'] }],
+    ['a ticket_id with a wrong shape', { ...valid, ticket_id: '9b2e6c1d0a3f4c8b8e7d5f4a2b1c9d07' }],
   ])('should reject %s as schema', function (_name, value) {
     const result = parseStationRequested(encode(value));
 

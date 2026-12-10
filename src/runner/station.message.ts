@@ -6,14 +6,27 @@ import { z } from 'zod';
  * station apart. Field names match the wire. Extra fields are ignored, so producers can add some
  * without breaking the runner.
  */
+// Any 8-4-4-4-12 hex id, like forge-api's `format: uuid`. z.uuid() also checks the RFC version and
+// variant digits, so it would drop ids forge-api accepts.
+const uuid = z.guid();
+
+// GitHub never issues "." or ".." as an owner or repo name; they would also escape a clone path.
+const repository = z
+  .string()
+  .regex(/^[\w.-]+\/[\w.-]+$/, 'must be owner/repo')
+  .refine(
+    (name) => name.split('/').every((part) => part !== '.' && part !== '..'),
+    'owner and repo must not be "." or ".."',
+  );
+
 const stationRequestedSchema = z.object({
-  run_id: z.uuid(),
-  ticket_id: z.uuid(),
+  run_id: uuid,
+  ticket_id: uuid,
   // The ticket check looks the ticket up by id (forge-api `GET /v1/tickets/{id}`); the key is for logs.
   ticket_key: z.string().min(1),
   station: z.string().min(1),
   attempt: z.number().int().nonnegative(),
-  repositories: z.array(z.string().regex(/^[\w.-]+\/[\w.-]+$/)).min(1),
+  repositories: z.array(repository).min(1),
 });
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
