@@ -1,26 +1,59 @@
-import { ApiException, V1Job } from '@kubernetes/client-node';
-import { StationJobRequest } from '../../src/runner/runner.types';
+import { StationJobRequest, StationJobResult } from '../../src/runner/runner.types';
+import { ApiException, BatchV1Api, V1Job } from '@kubernetes/client-node';
+import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
+import { Common } from '../../src/helpers/constants';
 import { JobCreator } from '../../src/runner/job-creator';
 import { ConflictError } from '../../src/helpers/errors';
 import { jobName } from '../../src/runner/job-name';
-import { vi } from 'vitest';
+import HttpStatusCodes from 'http-status-codes';
+import { Mock, vi } from 'vitest';
 
-// logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
+// NOTE: logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 const TTL_SECONDS: number = 3600;
+const TEMPLATE: V1Job = {
+  apiVersion: 'batch/v1',
+  kind: 'Job',
+  spec: {
+    template: {
+      spec: {
+        containers: [
+          {
+            name: 'worker',
+            image: 'forge-run:1',
+            envFrom: [{ secretRef: { name: 'forge-worker' } }],
+          },
+        ],
+      },
+    },
+  },
+};
 
-function mockJobs() {
-  return {
+interface JobsMock {
+  buildWorkerJob: Mock<(spec: { name: string }) => V1Job>;
+  create: Mock<(job: V1Job) => Promise<V1Job>>;
+}
+
+function mockJobs(): JobsMock {
+  const jobs: JobsMock = {
     buildWorkerJob: vi.fn((spec: { name: string }): V1Job => ({ metadata: { name: spec.name } })),
     create: vi.fn(async (job: V1Job): Promise<V1Job> => job),
   };
+
+  return jobs;
+}
+
+function apiError(code: number): ApiException<string> {
+  const error: ApiException<string> = new ApiException(code, `HTTP ${code}`, '', {});
+
+  return error;
 }
 
 describe('JobCreator', function () {
-  let jobs: ReturnType<typeof mockJobs>;
+  let jobs: JobsMock;
   let creator: JobCreator;
   let request: StationJobRequest;
 
@@ -32,13 +65,15 @@ describe('JobCreator', function () {
 
   it('should build the worker Job from the run and create it', async function () {
     const name: string = jobName(request);
+    const result: StationJobResult = await creator.createForStation(request);
 
-    await expect(creator.createForStation(request)).resolves.toEqual({ name, created: true });
+    expect(result).toEqual({ name, created: true });
     expect(jobs.buildWorkerJob).toHaveBeenCalledWith({
       name,
       env: { FORGE_TICKET: 'FAC-123', FORGE_STATION: 'build', FORGE_ATTEMPT: '2' },
       ttlSecondsAfterFinished: TTL_SECONDS,
     });
+
     expect(jobs.create).toHaveBeenCalledWith({ metadata: { name } });
   });
 
@@ -47,28 +82,90 @@ describe('JobCreator', function () {
     const existing: Set<string> = new Set();
 
     jobs.create.mockImplementation(async (job: V1Job): Promise<V1Job> => {
-      const jobName: string = job.metadata?.name ?? '';
+      const created: string = job.metadata?.name ?? Common.EMPTY_STRING;
 
-      if (existing.has(jobName)) throw new ConflictError(`Job '${jobName}' already exists`);
-      existing.add(jobName);
+      if (existing.has(created)) throw new ConflictError(`Job '${created}' already exists`);
+      existing.add(created);
 
       return job;
     });
 
-    await expect(creator.createForStation(request)).resolves.toEqual({ name, created: true });
-    await expect(creator.createForStation({ ...request })).resolves.toEqual({
-      name,
-      created: false,
-    });
+    const first: StationJobResult = await creator.createForStation(request);
+    const second: StationJobResult = await creator.createForStation({ ...request });
+
+    expect(first).toEqual({ name, created: true });
+    expect(second).toEqual({ name, created: false });
     expect(existing).toEqual(new Set([name]));
   });
 
   it.each([
-    { label: 'a server error', error: new ApiException(500, 'HTTP 500', '', {}) },
+    { label: 'a server error', error: apiError(HttpStatusCodes.INTERNAL_SERVER_ERROR) },
     { label: 'a rejected template', error: new Error('Kubernetes rejected worker Job') },
   ])('should throw on $label', async function ({ error }) {
     jobs.create.mockRejectedValue(error);
 
-    await expect(creator.createForStation(request)).rejects.toBe(error);
+    const result: Promise<StationJobResult> = creator.createForStation(request);
+
+    await expect(result).rejects.toBe(error);
+  });
+
+  it('should throw without creating when the template cannot be read', async function () {
+    const error: Error = new Error('Cannot read the worker Job template');
+
+    jobs.buildWorkerJob.mockImplementation((): V1Job => {
+      throw error;
+    });
+
+    const result: Promise<StationJobResult> = creator.createForStation(request);
+
+    await expect(result).rejects.toBe(error);
+    expect(jobs.create).not.toHaveBeenCalled();
+  });
+
+  describe('with the real JobsRepository', function () {
+    let createNamespacedJob: Mock<(args: { body: V1Job }) => Promise<V1Job>>;
+    let real: JobCreator;
+
+    beforeEach(function () {
+      createNamespacedJob = vi.fn(async ({ body }: { body: V1Job }): Promise<V1Job> => body);
+      const batchApi: BatchV1Api = { createNamespacedJob } as unknown as BatchV1Api;
+      const repository: JobsRepository = new JobsRepository(
+        batchApi,
+        'grey-mother',
+        'runner-controller',
+        'forge',
+        () => TEMPLATE,
+      );
+
+      real = new JobCreator(repository, { ttlSecondsAfterFinished: TTL_SECONDS });
+    });
+
+    it('should send the run env next to the template image and Secret reference', async function () {
+      await real.createForStation(request);
+
+      const [{ body }] = createNamespacedJob.mock.calls[0];
+
+      expect(body.metadata?.name).toBe(jobName(request));
+      expect(body.spec?.template.spec?.containers).toEqual([
+        {
+          name: 'worker',
+          image: 'forge-run:1',
+          envFrom: [{ secretRef: { name: 'forge-worker' } }],
+          env: [
+            { name: 'FORGE_TICKET', value: 'FAC-123' },
+            { name: 'FORGE_STATION', value: 'build' },
+            { name: 'FORGE_ATTEMPT', value: '2' },
+          ],
+        },
+      ]);
+    });
+
+    it('should resolve created false when Kubernetes answers 409', async function () {
+      createNamespacedJob.mockRejectedValue(apiError(HttpStatusCodes.CONFLICT));
+
+      const result: StationJobResult = await real.createForStation(request);
+
+      expect(result).toEqual({ name: jobName(request), created: false });
+    });
   });
 });

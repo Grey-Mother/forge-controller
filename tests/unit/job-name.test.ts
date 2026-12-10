@@ -1,7 +1,10 @@
 import { StationJobRequest } from '../../src/runner/runner.types';
+import { WorkerJob } from '../../src/helpers/constants';
 import { jobName } from '../../src/runner/job-name';
 
 const DNS_1123_LABEL: RegExp = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+const PREFIX_LENGTH: number =
+  WorkerJob.NAME_MAX_LENGTH - WorkerJob.NAME_HASH_LENGTH - WorkerJob.NAME_SEPARATOR.length;
 
 describe('jobName', function () {
   let request: StationJobRequest;
@@ -10,10 +13,11 @@ describe('jobName', function () {
     request = { ticket: 'FAC-123', station: 'build', attempt: 2 };
   });
 
+  // NOTE: pinned, so a change to the hash or sanitizing cannot silently rename running Jobs.
   it('should read <ticket>-<station>-<attempt> in lower case, then an 8-hex hash', function () {
     const name: string = jobName(request);
 
-    expect(name).toMatch(/^fac-123-build-2-[0-9a-f]{8}$/);
+    expect(name).toBe('fac-123-build-2-42a3f56b');
   });
 
   it('should give the same name for the same run', function () {
@@ -38,20 +42,22 @@ describe('jobName', function () {
   it.each([
     { label: 'odd characters', run: { ticket: 'GM_42', station: 'Build.Stage/2', attempt: 0 } },
     { label: 'long parts', run: { ticket: 'a'.repeat(40), station: 'b'.repeat(40), attempt: 1 } },
-    { label: 'nothing readable', run: { ticket: '__', station: '..', attempt: 1 } },
+    { label: 'only the attempt readable', run: { ticket: '__', station: '..', attempt: 1 } },
     { label: 'dash at the cut', run: { ticket: 'x'.repeat(53), station: '-y', attempt: 1 } },
   ])('should be a valid Kubernetes name of at most 63 characters ($label)', function ({ run }) {
     const name: string = jobName(run);
 
-    expect(name.length).toBeLessThanOrEqual(63);
+    expect(name.length).toBeLessThanOrEqual(WorkerJob.NAME_MAX_LENGTH);
     expect(name).toMatch(DNS_1123_LABEL);
   });
 
   it('should keep long runs that differ only in the tail apart', function () {
     const first: string = jobName({ ticket: 'a'.repeat(60), station: 'build', attempt: 1 });
     const second: string = jobName({ ticket: 'a'.repeat(60), station: 'test', attempt: 1 });
+    const firstPrefix: string = first.slice(0, PREFIX_LENGTH);
+    const secondPrefix: string = second.slice(0, PREFIX_LENGTH);
 
-    expect(first.slice(0, 54)).toBe(second.slice(0, 54));
+    expect(secondPrefix).toBe(firstPrefix);
     expect(second).not.toBe(first);
   });
 });

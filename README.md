@@ -126,7 +126,9 @@ Concurrency step 3 (Create) from the design: one worker Job per run, safe to rep
 - `src/runner/job-creator.ts`: `JobCreator.createForStation(run)` builds the worker Job (env
   `FORGE_TICKET`, `FORGE_STATION`, `FORGE_ATTEMPT`; the template's worker image) and creates it. A Job
   that already exists (409) resolves `{ name, created: false }`: a redelivered message starts no
-  second worker and the caller commits. Any other error is thrown, with nothing created.
+  second worker and the caller commits. Any other error is thrown, with nothing created. This holds
+  while the Job exists: once Kubernetes removes a finished Job (`K8S_JOB_TTL_AFTER_FINISHED_SECONDS`),
+  a redelivery of the same run would create it again.
 
 The worker's credentials are a Secret provisioned at deploy time, referenced from the `worker`
 container of the Job template (`envFrom: [{ secretRef: { name: ... } }]`). The controller never reads

@@ -1,38 +1,37 @@
+import { Common, WorkerJob } from '../helpers/constants';
 import { StationJobRequest } from './runner.types';
-import { WorkerJob } from '../helpers/constants';
 import { createHash } from 'crypto';
-
-function hasPrefix(prefix: string): boolean {
-  return prefix.length > 0;
-}
 
 // NOTE: JSON keeps the parts apart, so ('a-b', 'c') and ('a', 'b-c') hash differently.
 function runHash({ ticket, station, attempt }: StationJobRequest): string {
   const key: string = JSON.stringify([ticket, station, attempt]);
-  const digest: string = createHash('sha256').update(key).digest('hex');
+  const digest: string = createHash(WorkerJob.NAME_HASH_ALGORITHM)
+    .update(key)
+    .digest(WorkerJob.NAME_HASH_ENCODING);
+
   const hash: string = digest.slice(0, WorkerJob.NAME_HASH_LENGTH);
 
   return hash;
 }
 
+// NOTE: never empty, since the attempt number always leaves a digit.
 function readablePrefix({ ticket, station, attempt }: StationJobRequest): string {
-  const maxLength: number = WorkerJob.NAME_MAX_LENGTH - WorkerJob.NAME_HASH_LENGTH - 1;
-  const joined: string = `${ticket}-${station}-${attempt}`.toLowerCase();
-  const sanitized: string = joined.replace(WorkerJob.NAME_INVALID_CHARS, '-');
-  const prefix: string = sanitized.slice(0, maxLength).replace(WorkerJob.NAME_EDGE_DASHES, '');
+  const { NAME_MAX_LENGTH, NAME_HASH_LENGTH, NAME_SEPARATOR } = WorkerJob;
+  const maxLength: number = NAME_MAX_LENGTH - NAME_HASH_LENGTH - NAME_SEPARATOR.length;
+  const parts: string[] = [ticket, station, String(attempt)];
+  const joined: string = parts.join(NAME_SEPARATOR).toLowerCase();
+  const sanitized: string = joined.replace(WorkerJob.NAME_INVALID_CHARS, NAME_SEPARATOR);
+  const cut: string = sanitized.slice(0, maxLength);
+  const prefix: string = cut.replace(WorkerJob.NAME_EDGE_DASHES, Common.EMPTY_STRING);
 
   return prefix;
 }
 
-/**
- * The worker Job's name: `<ticket>-<station>-<attempt>` in lower case, cut to fit, then an 8-hex
- * hash of the raw run. Sanitizing and cutting can make two runs read alike ('GM_42' and 'GM-42');
- * the hash keeps their names apart, so AlreadyExists only ever means the same run.
- */
+// NOTE: the hash keeps runs that sanitize or cut alike apart, so AlreadyExists only means the same run.
 export function jobName(request: StationJobRequest): string {
   const hash: string = runHash(request);
   const prefix: string = readablePrefix(request);
-  const name: string = hasPrefix(prefix) ? `${prefix}-${hash}` : hash;
+  const name: string = [prefix, hash].join(WorkerJob.NAME_SEPARATOR);
 
   return name;
 }
