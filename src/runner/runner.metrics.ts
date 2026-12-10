@@ -7,6 +7,7 @@ const Names = {
   ADMISSION_WAIT_SECONDS: 'forge_runner_admission_wait_seconds',
   TICKETS_NOT_FOUND: 'forge_runner_tickets_not_found_total',
   MESSAGES_MALFORMED: 'forge_runner_messages_malformed_total',
+  FLOW_FAILURES: 'forge_runner_flow_failures_total',
 } as const;
 
 // global: no room under max_workers. k8s: the running-Job count failed (Kubernetes API).
@@ -53,4 +54,11 @@ export const messagesMalformedCounter: Counter =
     name: Names.MESSAGES_MALFORMED,
     help: 'station.requested messages dropped because they could not be parsed',
     labelNames: ['reason'],
+  });
+
+export const flowFailuresCounter: Counter =
+  (register.getSingleMetric(Names.FLOW_FAILURES) as Counter) ||
+  new Counter({
+    name: Names.FLOW_FAILURES,
+    help: 'station.requested flows that failed (not stopped); the message is redelivered',
   });

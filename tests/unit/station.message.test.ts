@@ -1,4 +1,4 @@
-import { parseStationRequested } from '../../src/runner/station.message';
+import { MAX_MESSAGE_BYTES, parseStationRequested } from '../../src/runner/station.message';
 
 const valid = {
   run_id: '3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44',
@@ -36,6 +36,35 @@ describe('parseStationRequested', function () {
 
   it.each([null, Buffer.alloc(0)])('should reject %j as empty', function (value) {
     expect(parseStationRequested(value)).toMatchObject({ success: false, reason: 'empty' });
+  });
+
+  it('should accept a message with a UTF-8 byte order mark', function () {
+    const value = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify(valid)),
+    ]);
+
+    expect(parseStationRequested(value)).toEqual({ success: true, data: valid });
+  });
+
+  it('should reject a value over the size limit without parsing it', function () {
+    const parse = vi.spyOn(JSON, 'parse');
+    const value = Buffer.alloc(MAX_MESSAGE_BYTES + 1, ' ');
+
+    expect(parseStationRequested(value)).toMatchObject({ success: false, reason: 'too_large' });
+    expect(parse).not.toHaveBeenCalled();
+    parse.mockRestore();
+  });
+
+  it('should list at most ten schema issues and count the rest', function () {
+    const result = parseStationRequested(
+      Buffer.from(JSON.stringify({ ...valid, repositories: Array(25).fill('no-slash') })),
+    );
+
+    expect(result).toMatchObject({ success: false, reason: 'schema' });
+    const detail: string = (result as { detail: string }).detail;
+    expect(detail.match(/✖/g)).toHaveLength(10);
+    expect(detail).toContain('(15 more issues)');
   });
 
   it('should reject a value that is not JSON', function () {

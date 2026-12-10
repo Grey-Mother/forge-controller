@@ -1,9 +1,12 @@
-import { EachMessagePayload } from 'kafkajs';
-import { EachMessageConsumer } from '../integrations/kafka/kafka.consumer';
+import { EachMessagePayload, KafkaJSError, KafkaJSErrorMetadata } from 'kafkajs';
+import { EachMessageConsumer, FETCH_MAX_WAIT_MS } from '../integrations/kafka/kafka.consumer';
 import { Client } from '../helpers/graceful-shutdown';
-import { messagesMalformedCounter } from './runner.metrics';
-import { parseStationRequested, StationRequested } from './station.message';
+import { flowFailuresCounter, messagesMalformedCounter } from './runner.metrics';
+import { MALFORMED_REASONS, parseStationRequested, StationRequested } from './station.message';
 import { logger } from '../helpers/logger';
+
+// Every reason exported at 0 from the start, so an alert on increase() sees the first drop.
+for (const reason of MALFORMED_REASONS) messagesMalformedCounter.inc({ reason }, 0);
 
 export interface FlowContext {
   // The message's topic-partition-offset; sent to forge-api as X-Request-Id and logged.
@@ -20,6 +23,14 @@ export type StationFlow = (message: StationRequested, ctx: FlowContext) => Promi
 
 type Commit = EachMessageConsumer['commit'];
 
+// What the handler needs to know about this member of the consumer group.
+export interface GroupMembership {
+  // Milliseconds since the broker last answered a heartbeat (or join) of this member.
+  msSinceHeartbeat(): number;
+  // Whether the group's latest assignment gives this member the partition.
+  isAssigned(topic: string, partition: number): boolean;
+}
+
 interface StationHandlerConfig {
   // KAFKA_IDLE_HEARTBEAT_INTERVAL: the rate kafkajs sends heartbeats at.
   heartbeatIntervalMs: number;
@@ -30,6 +41,40 @@ interface StationHandlerConfig {
 // kafkajs drops a heartbeat() that comes before heartbeatIntervalMs has passed since the last one
 // came back. Ticking at exactly that interval would skip every other tick, so tick faster.
 const MIN_TICK_MS = 250;
+
+export interface HeartbeatTiming {
+  // How often the handler checks the membership and calls heartbeat().
+  tickMs: number;
+  // With no answered heartbeat for this long, the flow stops: the broker evicts the member at the
+  // session timeout, and the check runs once a tick, so this leaves two ticks of margin.
+  lostAfterMs: number;
+}
+
+/**
+ * The handler's timing for these Kafka settings. Throws when the cutoff is shorter than a healthy
+ * gap between answered heartbeats, which would stop flows on a healthy broker. That gap is up to
+ * one interval plus a fetch wait before a message (kafkajs heartbeats between fetches), and one
+ * interval plus a tick while a flow waits; two ticks more cover the request and the check.
+ */
+export function heartbeatTiming({
+  heartbeatIntervalMs,
+  sessionTimeoutMs,
+}: StationHandlerConfig): HeartbeatTiming {
+  const tickMs: number = Math.max(MIN_TICK_MS, Math.floor(heartbeatIntervalMs / 3));
+  const lostAfterMs: number = sessionTimeoutMs - 2 * tickMs;
+
+  const healthyGapMs: number =
+    heartbeatIntervalMs + Math.max(FETCH_MAX_WAIT_MS, tickMs) + 2 * tickMs;
+
+  if (lostAfterMs < healthyGapMs) {
+    throw new Error(
+      `KAFKA_SESSION_TIMEOUT (${sessionTimeoutMs}) is too short for KAFKA_IDLE_HEARTBEAT_INTERVAL ` +
+        `(${heartbeatIntervalMs}): the session must be at least ${healthyGapMs + 2 * tickMs}ms`,
+    );
+  }
+
+  return { tickMs, lostAfterMs };
+}
 
 // The errors kafkajs itself treats as "this member no longer owns its partitions".
 const REBALANCE_ERRORS: ReadonlySet<string> = new Set([
@@ -43,28 +88,77 @@ function isRebalance(err: unknown): boolean {
   return REBALANCE_ERRORS.has((err as { type?: string } | undefined)?.type ?? '');
 }
 
+// kafkajs's error types are not declared with `cause`, though the constructor takes it.
+function withCause(cause: unknown): KafkaJSErrorMetadata {
+  return { cause } as KafkaJSErrorMetadata;
+}
+
+/**
+ * No heartbeat answered for nearly a session: the broker evicts this member about now. kafkajs's
+ * runner rejoins as a new member on this type, instead of handing the same message back to this
+ * replica (it does that for any other error).
+ */
+export class PartitionLostError extends KafkaJSError {
+  override readonly name = 'PartitionLostError';
+  readonly type = 'UNKNOWN_MEMBER_ID';
+
+  constructor(message: string, cause?: unknown) {
+    super(message, withCause(cause));
+  }
+}
+
+/**
+ * The group rejoined (kafkajs does that on its own, e.g. when a partition leader moves) and gave
+ * the partition to another member. kafkajs retries the fetch, now without that partition.
+ */
+export class PartitionReassignedError extends KafkaJSError {
+  override readonly name = 'PartitionReassignedError';
+}
+
+// Shutdown. A kafkajs error, so kafkajs does not log it as a failure of eachMessage.
+export class ConsumerStoppingError extends KafkaJSError {
+  override readonly name = 'ConsumerStoppingError';
+}
+
+/**
+ * The flow failed on its own. Wrapped because kafkajs treats a TypeError, RangeError,
+ * ReferenceError or SyntaxError as unrecoverable and crashes the consumer for good on the first
+ * delivery; this way kafkajs retries the message, then restarts the consumer.
+ */
+export class StationFlowError extends Error {
+  override readonly name = 'StationFlowError';
+
+  constructor(cause: unknown) {
+    super(`Flow failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
+}
+
 /**
  * Step 1 (Take) of the Runner Controller flows. Messages arrive one at a time with autoCommit off.
  *
  * - Malformed: logged, counted and committed; it can never succeed.
  * - Valid: handed to the flow while a heartbeat keeps the group membership alive. The offset is
- *   committed only after the flow resolves.
- * - The flow rejects, or is stopped by shutdown or a rebalance: nothing is committed and the error
- *   is rethrown. Returning normally would let kafkajs move past the message, and the next commit
- *   would then cover it without its Job ever being created.
+ *   committed only after the flow resolves, and only while this member still holds the partition.
+ * - The flow rejects, or is stopped by shutdown or a lost partition: nothing is committed and an
+ *   error is thrown. Returning normally would let kafkajs move past the message, and the next
+ *   commit would then cover it without its Job ever being created.
  */
 export class StationRequestedHandler {
   private readonly stopping: AbortController = new AbortController();
+  private readonly timing: HeartbeatTiming;
 
   constructor(
     private readonly flow: StationFlow,
     private readonly commit: Commit,
-    private readonly config: StationHandlerConfig,
-  ) {}
+    config: StationHandlerConfig,
+    private readonly group: GroupMembership,
+  ) {
+    this.timing = heartbeatTiming(config);
+  }
 
   // Stops the in-flight flow on shutdown, so the consumer can disconnect without committing it.
   stop(): void {
-    this.stopping.abort(new Error('consumer is shutting down'));
+    this.stopping.abort(new ConsumerStoppingError('consumer is shutting down'));
   }
 
   async handle(payload: EachMessagePayload): Promise<void> {
@@ -85,93 +179,133 @@ export class StationRequestedHandler {
 
     const { run_id: runId, ticket_key: ticket, station, attempt } = parsed.data;
     const requestId = `${topic}-${partition}-${message.offset}`;
+    const { tickMs, lostAfterMs } = this.timing;
+    let lastError: unknown;
+
+    // Why this member may no longer hold the partition, if it may not.
+    const membershipProblem = (): Error | undefined => {
+      if (!this.group.isAssigned(topic, partition)) {
+        return new PartitionReassignedError('The group gave the partition to another member');
+      }
+
+      if (this.group.msSinceHeartbeat() >= lostAfterMs) {
+        return new PartitionLostError(
+          `No heartbeat answered for ${lostAfterMs}ms; the broker is evicting this member`,
+          lastError,
+        );
+      }
+
+      return undefined;
+    };
+
+    // Before starting: one heartbeat, then the membership. After a lost partition kafkajs can
+    // fetch the same message again before it has rejoined; it must not run under a dead member.
+    try {
+      await payload.heartbeat();
+    } catch (err) {
+      if (isRebalance(err)) {
+        logger.warn({ ...log, ticket, err }, 'Partition revoked before the flow started');
+
+        throw err;
+      }
+
+      lastError = err;
+    }
+
+    const notOwned: Error | undefined = membershipProblem();
+
+    if (notOwned) {
+      logger.warn({ ...log, ticket, err: notOwned }, 'Partition not held; not starting the flow');
+
+      throw notOwned;
+    }
+
     const lostPartition: AbortController = new AbortController();
     const signal: AbortSignal = AbortSignal.any([this.stopping.signal, lostPartition.signal]);
-    const { heartbeatIntervalMs, sessionTimeoutMs } = this.config;
-    // kafkajs's heartbeat() resolves without sending anything within heartbeatIntervalMs of its last
-    // success, so a resolved call only proves a real heartbeat up to that long before. Give up one
-    // interval early, before the broker can have handed the partition to another replica.
-    const lostAfterMs: number = Math.max(0, sessionTimeoutMs - heartbeatIntervalMs);
-    let lastBeat: number = Date.now();
-    let lastError: unknown;
     // One heartbeat at a time: a slow broker would otherwise pile up a request every tick.
     let beating: boolean = false;
-    const heartbeat: NodeJS.Timeout = setInterval(
-      (): void => {
-        if (lostPartition.signal.aborted) return;
+    const heartbeat: NodeJS.Timeout = setInterval((): void => {
+      if (signal.aborted) return;
 
-        // Checked on every tick, not only when a heartbeat fails: a broker that stops answering
-        // fails a request only at kafkajs's requestTimeout, which can be past the session timeout.
-        if (Date.now() - lastBeat >= lostAfterMs) {
-          logger.error(
-            { ...log, ticket, err: lastError, lostAfterMs },
-            'No heartbeat for nearly a session; stopping the flow',
-          );
-          lostPartition.abort(
-            lastError ?? new Error(`No heartbeat answered for ${lostAfterMs}ms; partition lost`),
-          );
+      // Checked on every tick, not only when a heartbeat fails: a broker that stops answering
+      // fails a request only at kafkajs's requestTimeout, which can be past the session timeout.
+      const problem: Error | undefined = membershipProblem();
 
-          return;
-        }
+      if (problem) {
+        logger.error(
+          { ...log, ticket, err: problem },
+          'Partition no longer held; stopping the flow',
+        );
+        lostPartition.abort(problem);
 
-        if (beating) return;
+        return;
+      }
 
-        beating = true;
-        payload
-          .heartbeat()
-          .then(
-            (): void => {
-              lastBeat = Date.now();
-              lastError = undefined;
-            },
-            (err: unknown): void => {
-              if (isRebalance(err)) {
-                logger.warn(
-                  { ...log, ticket, err },
-                  'Partition revoked mid-flow; stopping the flow',
-                );
-                lostPartition.abort(err);
+      if (beating) return;
 
-                return;
-              }
+      beating = true;
+      payload
+        .heartbeat()
+        .then(
+          (): void => {
+            lastError = undefined;
+          },
+          (err: unknown): void => {
+            if (isRebalance(err)) {
+              logger.warn({ ...log, ticket, err }, 'Partition revoked mid-flow; stopping the flow');
+              lostPartition.abort(err);
 
-              // kafkajs retries on its own; a single missed heartbeat is not fatal. The next tick
-              // stops the flow once heartbeats have failed for nearly a session.
-              lastError = err;
-              logger.warn({ ...log, ticket, err }, 'Heartbeat failed while the flow waits');
-            },
-          )
-          .finally((): void => {
-            beating = false;
-          });
-      },
-      Math.max(MIN_TICK_MS, Math.floor(heartbeatIntervalMs / 3)),
-    );
+              return;
+            }
+
+            // kafkajs retries on its own; a single missed heartbeat is not fatal. A later tick
+            // stops the flow once no heartbeat has been answered for nearly a session.
+            lastError = err;
+            logger.warn({ ...log, ticket, err }, 'Heartbeat failed while the flow waits');
+          },
+        )
+        .finally((): void => {
+          beating = false;
+        });
+    }, tickMs);
 
     try {
       await this.flow(parsed.data, { requestId, signal });
     } catch (err) {
       if (signal.aborted) {
-        logger.info({ ...log, ticket }, 'Flow stopped before it finished; offset not committed');
+        logger.info(
+          { ...log, ticket, err, reason: signal.reason },
+          'Flow stopped before it finished; offset not committed',
+        );
 
-        // The abort reason itself (a kafkajs rebalance error, or shutdown), not the AbortError a
-        // pending sleep wraps it in: kafkajs rejoins at once only when it sees its own error.
+        // The abort reason itself, not the AbortError a pending sleep wraps it in: it tells
+        // kafkajs what to do (rejoin on a rebalance or a lost partition, nothing on shutdown).
         throw signal.reason;
       }
 
+      flowFailuresCounter.inc();
       logger.error({ ...log, ticket, err }, 'Flow failed; offset not committed');
 
-      throw err;
+      throw new StationFlowError(err);
     } finally {
       clearInterval(heartbeat);
     }
 
-    // The flow finished, but shutdown or a lost partition came first: another replica may already
-    // own the message, so leave it uncommitted for whoever does.
-    if (signal.aborted) {
-      logger.info({ ...log, ticket }, 'Flow finished after it was stopped; offset not committed');
+    // The flow finished, but shutdown or a lost partition came first, or the group has given the
+    // partition away since: another member may already own the message, so leave it uncommitted.
+    const lateProblem: unknown = signal.aborted
+      ? signal.reason
+      : this.group.isAssigned(topic, partition)
+        ? undefined
+        : new PartitionReassignedError('The group gave the partition to another member');
 
-      throw signal.reason;
+    if (lateProblem) {
+      logger.info(
+        { ...log, ticket, reason: lateProblem },
+        'Flow finished after the partition was lost or the consumer stopped; offset not committed',
+      );
+
+      throw lateProblem;
     }
 
     // kafkajs skips a commit silently once it is stopping; the message is then redelivered.
@@ -195,19 +329,20 @@ export function createStationConsumer({
   heartbeatIntervalMs,
   sessionTimeoutMs,
 }: StationConsumerOptions): { run(): Promise<void> } & Client {
-  // The handler commits through the consumer, which is created right after it.
+  // The handler commits and reads the membership through the consumer, created right after it.
   const handler: StationRequestedHandler = new StationRequestedHandler(
     flow,
     (t, p, o) => consumer.commit(t, p, o),
     { heartbeatIntervalMs, sessionTimeoutMs },
+    {
+      msSinceHeartbeat: () => consumer.msSinceHeartbeat(),
+      isAssigned: (t, p) => consumer.isAssigned(t, p),
+    },
   );
   const consumer: EachMessageConsumer = new EachMessageConsumer({
     name: 'station-requested',
     topics: [topic],
     autoCommit: false,
-    // A work queue: a new group (first deploy, a new group id, expired offsets) must not skip the
-    // requests already on the topic.
-    fromBeginning: true,
     processor: (payload: EachMessagePayload) => handler.handle(payload),
   });
 

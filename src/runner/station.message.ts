@@ -31,8 +31,17 @@ const stationRequestedSchema = z.object({
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
 
-// empty: no value (e.g. a tombstone). json: not JSON. schema: JSON, but not a station request.
-type MalformedReason = 'empty' | 'json' | 'schema';
+// A station request is a few hundred bytes. Anything far bigger is dropped unparsed: zod reports
+// one issue per bad array element, so a 1 MB array of bad repositories would take hundreds of MB.
+export const MAX_MESSAGE_BYTES = 64 * 1024;
+
+// The schema detail lists this many issues at most; the rest are only counted.
+const MAX_DETAIL_ISSUES = 10;
+
+// empty: no value (e.g. a tombstone). too_large: over MAX_MESSAGE_BYTES. json: not JSON.
+// schema: JSON, but not a station request.
+export const MALFORMED_REASONS = ['empty', 'too_large', 'json', 'schema'] as const;
+type MalformedReason = (typeof MALFORMED_REASONS)[number];
 
 type StationParseResult =
   | { success: true; data: StationRequested }
@@ -41,10 +50,19 @@ type StationParseResult =
 export function parseStationRequested(value: Buffer | null): StationParseResult {
   if (!value?.length) return { success: false, reason: 'empty', detail: 'message has no value' };
 
+  if (value.length > MAX_MESSAGE_BYTES) {
+    return {
+      success: false,
+      reason: 'too_large',
+      detail: `value is ${value.length} bytes; the limit is ${MAX_MESSAGE_BYTES}`,
+    };
+  }
+
   let json: unknown;
 
   try {
-    json = JSON.parse(value.toString('utf8'));
+    // toString keeps a UTF-8 byte order mark, which JSON.parse rejects.
+    json = JSON.parse(value.toString('utf8').replace(/^\uFEFF/, ''));
   } catch {
     // Not JSON.parse's message: it quotes the payload.
     return { success: false, reason: 'json', detail: 'value is not valid JSON' };
@@ -54,7 +72,15 @@ export function parseStationRequested(value: Buffer | null): StationParseResult 
 
   if (!result.success) {
     // Paths and expected types only: zod's messages do not echo the received values.
-    return { success: false, reason: 'schema', detail: z.prettifyError(result.error) };
+    const { issues } = result.error;
+    const more: number = issues.length - MAX_DETAIL_ISSUES;
+    const detail: string = z.prettifyError(new z.ZodError(issues.slice(0, MAX_DETAIL_ISSUES)));
+
+    return {
+      success: false,
+      reason: 'schema',
+      detail: more > 0 ? `${detail}\n(${more} more issues)` : detail,
+    };
   }
 
   return { success: true, data: result.data };

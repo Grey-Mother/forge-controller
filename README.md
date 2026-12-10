@@ -62,7 +62,8 @@ Kubernetes is the count, so the controller keeps no state.
 most one Job per replica.
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
-are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails) and
+are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails, `forge_api` when
+the ticket check gets no answer, `job_creation` while a found ticket is held until GM-016) and
 `forge_runner_admission_wait_seconds{outcome}` (histogram; `admitted` or `aborted`).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
@@ -143,8 +144,9 @@ Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_wait
 `src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. At boot it
 subscribes to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off and
 handles one message at a time. An offset is committed only when the flow says the message is done.
-A new consumer group (first deploy, a new group id, or offsets expired) reads the topic from its
-start, so requests sent before the controller ran are not skipped.
+A new consumer group (first deploy, a new group id, a CI branch's own group) starts at the end of
+the topic, so it does not replay old requests; requests sent before its first join are not
+processed. A group with a committed offset resumes from it.
 
 - The message is parsed with `src/runner/station.message.ts`: a JSON object with `run_id` and
   `ticket_id` (UUIDs), `ticket_key` and `station` (non-empty strings), `attempt` (an integer, 0 or
@@ -162,14 +164,22 @@ start, so requests sent before the controller ran are not skipped.
   }
   ```
 
-- Malformed (no value, not JSON, or not that shape): logged, counted in
-  `forge_runner_messages_malformed_total{reason}` and committed. It can never succeed.
-- Valid: handed to the flow. While the flow waits, the consumer heartbeats about every
-  `KAFKA_IDLE_HEARTBEAT_INTERVAL` ms, so the group does not hand the partition to another replica.
-  The offset is committed after the flow resolves.
-- The flow fails, the partition is revoked (a heartbeat reports a rebalance, or heartbeats have
-  gone unanswered for `KAFKA_SESSION_TIMEOUT` minus `KAFKA_IDLE_HEARTBEAT_INTERVAL`), or the pod shuts down: nothing is committed, and the
-  message is redelivered.
+- Malformed (no value, over 64 KiB, not JSON, or not that shape): logged, counted in
+  `forge_runner_messages_malformed_total{reason}` (`empty`, `too_large`, `json`, `schema`) and
+  committed. It can never succeed.
+- Valid: handed to the flow once a heartbeat confirms this replica still holds the partition. While
+  the flow waits, the consumer calls kafkajs's heartbeat every third of
+  `KAFKA_IDLE_HEARTBEAT_INTERVAL` (kafkajs sends one about once an interval), so the group does not
+  hand the partition to another replica. The offset is committed after the flow resolves, if the
+  partition is still assigned to this replica.
+- The partition is lost: a heartbeat reports a rebalance, a rejoin gave the partition to another
+  replica, or no heartbeat has been answered for `KAFKA_SESSION_TIMEOUT` minus two ticks. The flow
+  stops, nothing is committed, and kafkajs rejoins the group; the message is redelivered to whoever
+  holds the partition. `KAFKA_SESSION_TIMEOUT` must be at least `KAFKA_IDLE_HEARTBEAT_INTERVAL`
+  plus the 5 s fetch wait plus four ticks (30000 for the default 10000 interval), or the controller
+  does not start.
+- The flow fails: nothing is committed, `forge_runner_flow_failures_total` goes up, and kafkajs
+  retries the message, then restarts the consumer.
 - A consumer crash kafkajs will not restart from exits the process, so Kubernetes restarts the pod.
 - Shutdown stops the in-flight flow first, then disconnects.
 
@@ -215,7 +225,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
 | `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
 | `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full or forge-api is down. |
-| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; `http://greymother-api` in the cluster.              |
+| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; in the cluster, the chart's required `forgeApi.url`. |
 | `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                |
 
 Notes:
@@ -405,7 +415,7 @@ src/
     env.ts               # Typed env loader/validator
     logger.ts            # Pino logger
     graceful-shutdown.ts # Graceful shutdown handler
-  integrations/kafka/    # Generic Kafka consumer (station.requested, not wired yet)
+  integrations/kafka/    # Generic Kafka consumer (station.requested, started at boot)
   integrations/k8s/      # Kubernetes client, Jobs and Pods repositories
   runner/                # Capacity check (max_workers) and runner metrics
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator

@@ -86,7 +86,9 @@ async function startServer(clients: Client[]): Promise<void> {
     sessionTimeoutMs: env.KAFKA_SESSION_TIMEOUT,
   });
 
-  // Registered before it connects, so a shutdown mid-connect still closes it.
+  // Registered before it connects, so a shutdown during startup still disconnects it. Before its
+  // first join completes, kafkajs sends no LeaveGroup; the broker drops the member at its session
+  // timeout instead.
   clients.push(stationConsumer);
   await stationConsumer.run();
 }
