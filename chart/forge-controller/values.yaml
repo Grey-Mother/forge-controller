@@ -61,8 +61,8 @@ runner:
   # activeDeadlineSeconds on every worker Job: a pod that never starts (bad image, missing
   # Secret) fails after this instead of holding a worker slot.
   jobActiveDeadlineSeconds: 3600
-  # Consume forge.station.requested. Leave off until Job creation (GM-016) is in: until then a
-  # request whose ticket exists is held uncommitted, which stops consumption on that replica.
+  # Consume forge.station.requested: each request whose ticket exists gets a worker Job once
+  # there is room under maxWorkers.
   stationConsumerEnabled: false
 
 # The Jobs the controller creates. They run in the release's namespace.

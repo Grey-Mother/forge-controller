@@ -97,8 +97,7 @@ const env = cleanEnv(process.env, {
   RUNNER_MAX_WORKERS: nonNegativeInt(), // 0 admits nothing (a pause)
   RUNNER_RETRY_INTERVAL_MS: timerMs(),
   RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: positiveInt(),
-  // Consume station.requested. Off until Job creation (GM-016): a found ticket is held, which
-  // stops consumption on the replica.
+  // NOTE: off stops the replica taking station.requested, so no worker Jobs are created from Kafka.
   RUNNER_STATION_CONSUMER_ENABLED: bool(),
   FORGE_API_URL: url(),
   FORGE_API_TIMEOUT_MS: timerMs(),

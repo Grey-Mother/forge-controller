@@ -60,16 +60,21 @@ Kubernetes is the count, so the controller keeps no state.
   is no room sleeps `RUNNER_RETRY_INTERVAL_MS` and checks again. A failed count waits too. `heartbeat`
   (the Kafka `payload.heartbeat`) runs every `heartbeatIntervalMs` (default 1s) on its own timer for
   the whole wait, so the consumer stays in its group even though the retry interval is longer than
-  the session timeout. `signal` stops it on shutdown. The Kafka loop will call this before creating
-  a Job.
+  the session timeout. `signal` stops it on shutdown.
 
-`max_workers` is a soft limit: replicas do not coordinate, so the count can briefly exceed it by at
-most one Job per replica.
+The station flow (`src/runner/station.flow.ts`) runs: ticket check, capacity wait, create the Job,
+commit. The offset is committed only after the Job exists: created, or already there for the same
+run (AlreadyExists). A crash or rebalance before the commit redelivers the message; its create hits
+AlreadyExists and commits, so a run never gets a second worker. While the flow waits, the consumer
+heartbeats on its own timer, so no heartbeat is passed to the gate.
+
+`max_workers` is a soft limit: replicas do not coordinate, so each can briefly overshoot it by its
+in-flight messages.
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
 are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails, `forge_api` when
-the ticket check gets no answer, `job_creation` while a found ticket is held until GM-016) and
-`forge_runner_admission_wait_seconds{outcome}` (histogram; `admitted` or `aborted`).
+the ticket check gets no answer) and `forge_runner_admission_wait_seconds{outcome}` (histogram;
+`admitted` or `aborted`).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
 
@@ -204,7 +209,7 @@ Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_wait
 
 `src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. It is off unless
 `RUNNER_STATION_CONSUMER_ENABLED` is `true` (chart: `runner.stationConsumerEnabled`, default
-`false`); leave it off until Job creation (GM-016) is in. When on, at boot it subscribes to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off and
+`false`). When on, at boot it subscribes to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off and
 handles one message at a time. An offset is committed only when the flow says the message is done.
 A new consumer group (first deploy, a new group id, a CI branch's own group) starts at the end of
 the topic, so it does not replay old requests; requests sent before its first join are not
@@ -252,11 +257,9 @@ processed. A group with a committed offset resumes from it.
   that shutdown owns the exit.
 - Shutdown stops the in-flight flow first, then disconnects.
 
-The flow wired at boot (`src/runner/station.flow.ts`) runs the ticket check so far. A missing or
-invalid ticket is committed with no Job. A found ticket would go on to the concurrency check and Job
-creation (GM-015, GM-016), which are not built yet. Until they are, the message is held uncommitted
-and logged, and counted on `forge_runner_waiting{blocked_by="job_creation"}`. This stops consumption
-on that replica, which is why the consumer is off by default until GM-016. Nothing is dropped.
+The flow wired at boot (`src/runner/station.flow.ts`) is described in [Concurrency](#concurrency).
+A missing or invalid ticket is committed with no Job. A found ticket waits for capacity, then its
+Job is created and the message committed. A failed create is not committed and is retried.
 
 ## Environment variables
 
@@ -293,7 +296,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `K8S_JOB_TEMPLATE_PATH`              | string | `./local/worker-job-template.yaml` | Worker Job template; `/etc/forge/job-template/job.yaml` (ConfigMap mount) in the cluster. |
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
 | `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
-| `RUNNER_STATION_CONSUMER_ENABLED`    | bool   | `false`                            | Consume `station.requested`. Off until Job creation (GM-016); see above.                  |
+| `RUNNER_STATION_CONSUMER_ENABLED`    | bool   | `false`                            | Consume `station.requested`; see [Station consumer](#station-consumer).                   |
 | `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full or forge-api is down. |
 | `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS` | int    | `3600`                             | `activeDeadlineSeconds` on worker Jobs (at least 1); a pod that never starts fails then.  |
 | `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; in the cluster, the chart's required `forgeApi.url`. |
