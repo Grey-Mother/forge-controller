@@ -157,21 +157,25 @@ Concurrency step 3 (Create) from the design: one worker Job per run, safe to rep
   at most. A long ticket or station cuts the run id short; the hash still covers all of it. The
   same run always gets the same name; the hash keeps runs that sanitize or cut alike (`GM_42` and
   `GM-42`) apart. The run id is a UUID, so its case does not change the name.
-- `src/runner/job-creator.ts`: `JobCreator.createForStation(run)` rejects a run id that is not a
-  UUID (`BadRequestError`), then builds the worker Job (env `FORGE_RUN_ID`, `FORGE_TICKET`,
-  `FORGE_STATION`, `FORGE_ATTEMPT`; the `<prefix>/run-id` label on the Job and pod; the template's
-  worker image, which the template must give; `activeDeadlineSeconds` from its config, so a pod that
-  never starts fails instead of holding a worker slot) and creates it. A Job that already exists
-  (409) and carries the same run id resolves `{ name, created: false }`: a redelivered message
-  starts no second worker and the caller commits. A 409 for a Job that is gone, being deleted or of
-  another run is thrown as `ConflictError`, so the message is retried. Any other error is thrown.
-  This holds while the Job exists: once Kubernetes removes a finished Job
+- `src/runner/job-creator.ts`: `JobCreator.createForStation(message)` takes a parsed
+  `station.requested` message and rejects a run id that is not a UUID (`BadRequestError`). It then
+  builds the worker Job from the Job template, filling its placeholders with `templateValuesFor`
+  (run id, agent type, ticket id, and the template's `default-model`, read for every Job). It adds
+  the `<prefix>/run-id` label on the Job and pod and sets `activeDeadlineSeconds` from its config,
+  so a pod that never starts fails instead of holding a worker slot. It sets nothing on a `worker`
+  container: the agent's template has none, and its own `prepare` and `agent` containers read the
+  run from the placeholders. Station and attempt reach the Job only through its name. A value a
+  placeholder does not allow throws `TemplateValueError`, and nothing is created. A Job that already
+  exists (409) and carries the same run id resolves `{ name, created: false }`: a redelivered
+  message starts no second worker and the caller commits. A 409 for a Job that is gone, being
+  deleted or of another run is thrown as `ConflictError`, so the message is retried. Any other error
+  is thrown. This holds while the Job exists: once Kubernetes removes a finished Job
   (`K8S_JOB_TTL_AFTER_FINISHED_SECONDS`), a redelivery of the same run would create it again.
 
-The worker's credentials are a Secret provisioned at deploy time, referenced from the `worker`
-container of the Job template (`envFrom: [{ secretRef: { name: ... } }]`). The controller never reads
-or writes Secrets, so its RBAC is unchanged. A missing Secret leaves the pod in
-`CreateContainerConfigError`, and the Job counts as running until its `activeDeadlineSeconds` fails it.
+The worker's credentials are Secrets provisioned at deploy time and referenced from the Job template
+(the agent's mounts `github-app` and reads `litellm-agent-key`). The controller never reads or writes
+Secrets, so its RBAC is unchanged. A missing Secret leaves the pod in `CreateContainerConfigError`,
+and the Job counts as running until its `activeDeadlineSeconds` fails it.
 
 ## Ticket check
 

@@ -1,12 +1,19 @@
-import { StationJobRequest, StationJobResult } from '../../src/runner/runner.types';
+import {
+  JobCreatorConfig,
+  StationJobRequest,
+  StationJobResult,
+} from '../../src/runner/runner.types';
+import { loadJobTemplate, TemplateValueError } from '../../src/integrations/k8s/k8s.template';
+import { StationRequested } from '../../src/runner/station.message';
 import { LabelKeys, labelKeys } from '../../src/integrations/k8s/k8s.labels';
-import { ApiException, BatchV1Api, V1Job } from '@kubernetes/client-node';
+import { ApiException, BatchV1Api, V1EnvVar, V1Job } from '@kubernetes/client-node';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { JobCreator } from '../../src/runner/job-creator';
 import { BadRequestError, ConflictError } from '../../src/helpers/errors';
 import { jobName } from '../../src/runner/job-name';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID } from 'crypto';
+import { join } from 'path';
 import { Mock, vi } from 'vitest';
 
 // NOTE: logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
@@ -16,25 +23,26 @@ vi.mock('../../src/helpers/logger', () => ({
 
 const TTL_SECONDS: number = 3600;
 const DEADLINE_SECONDS: number = 7200;
-const CONFIG = { ttlSecondsAfterFinished: TTL_SECONDS, activeDeadlineSeconds: DEADLINE_SECONDS };
+const MODEL: string = 'claude-opus-5-5';
 const LABEL_PREFIX: string = 'forge';
-const TEMPLATE: V1Job = {
-  apiVersion: 'batch/v1',
-  kind: 'Job',
-  spec: {
-    template: {
-      spec: {
-        containers: [
-          {
-            name: 'worker',
-            image: 'forge-run:1',
-            envFrom: [{ secretRef: { name: 'forge-worker' } }],
-          },
-        ],
-      },
-    },
-  },
-};
+// NOTE: the agent's own template, so the runner is tested against the Job it really builds.
+const AGENT_TEMPLATE: string = join(__dirname, '../fixtures/agent-job-template.yaml');
+
+function config(model: string = MODEL): JobCreatorConfig {
+  const creatorConfig: JobCreatorConfig = {
+    ttlSecondsAfterFinished: TTL_SECONDS,
+    activeDeadlineSeconds: DEADLINE_SECONDS,
+    defaultModel: () => model,
+  };
+
+  return creatorConfig;
+}
+
+function envValue(env: V1EnvVar[] | undefined, name: string): string | undefined {
+  const value: string | undefined = env?.find((entry) => entry.name === name)?.value;
+
+  return value;
+}
 
 interface JobsMock {
   labels: LabelKeys;
@@ -63,29 +71,36 @@ function apiError(code: number): ApiException<string> {
 describe('JobCreator', function () {
   let jobs: JobsMock;
   let creator: JobCreator;
+  let message: StationRequested;
   let request: StationJobRequest;
   let runId: string;
+  let ticketId: string;
 
   beforeEach(function () {
     jobs = mockJobs();
-    creator = new JobCreator(jobs, CONFIG);
+    creator = new JobCreator(jobs, config());
     runId = randomUUID();
+    ticketId = randomUUID();
+    message = {
+      run_id: runId,
+      ticket_id: ticketId,
+      ticket_key: 'FAC-123',
+      station: 'build',
+      agent_type: 'code',
+      attempt: 2,
+      repositories: ['grey-mother/forge'],
+    };
     request = { runId, ticket: 'FAC-123', station: 'build', attempt: 2 };
   });
 
   it('should build the worker Job from the run and create it', async function () {
     const name: string = jobName(request);
-    const result: StationJobResult = await creator.createForStation(request);
+    const result: StationJobResult = await creator.createForStation(message);
 
     expect(result).toEqual({ name, created: true });
     expect(jobs.buildWorkerJob).toHaveBeenCalledWith({
       name,
-      env: {
-        FORGE_RUN_ID: runId,
-        FORGE_TICKET: 'FAC-123',
-        FORGE_STATION: 'build',
-        FORGE_ATTEMPT: '2',
-      },
+      template: { runId, agentType: 'code', model: MODEL, ticketId },
       labels: { 'forge/run-id': runId },
       ttlSecondsAfterFinished: TTL_SECONDS,
       activeDeadlineSeconds: DEADLINE_SECONDS,
@@ -101,8 +116,8 @@ describe('JobCreator', function () {
     jobs.create.mockResolvedValueOnce({ metadata: { name } }).mockRejectedValueOnce(conflict);
     jobs.get.mockResolvedValue({ metadata: { name, labels: { 'forge/run-id': runId } } });
 
-    const first: StationJobResult = await creator.createForStation(request);
-    const second: StationJobResult = await creator.createForStation({ ...request });
+    const first: StationJobResult = await creator.createForStation(message);
+    const second: StationJobResult = await creator.createForStation({ ...message });
 
     expect(first).toEqual({ name, created: true });
     expect(second).toEqual({ name, created: false });
@@ -110,12 +125,12 @@ describe('JobCreator', function () {
   });
 
   it('should give the same Job to the same run id in another case', async function () {
-    const upper: StationJobRequest = { ...request, runId: runId.toUpperCase() };
+    const upper: StationRequested = { ...message, run_id: runId.toUpperCase() };
     const result: StationJobResult = await creator.createForStation(upper);
 
     expect(result.name).toBe(jobName(request));
     expect(jobs.buildWorkerJob.mock.calls[0][0]).toMatchObject({
-      env: { FORGE_RUN_ID: runId },
+      template: { runId },
       labels: { 'forge/run-id': runId },
     });
   });
@@ -124,7 +139,7 @@ describe('JobCreator', function () {
     { label: 'not a UUID', runId: 'run:42/retry' },
     { label: 'too long for a label', runId: `${randomUUID()}-${randomUUID()}` },
   ])('should reject a run id that is $label before building', async function ({ runId: bad }) {
-    const result: Promise<StationJobResult> = creator.createForStation({ ...request, runId: bad });
+    const result: Promise<StationJobResult> = creator.createForStation({ ...message, run_id: bad });
 
     await expect(result).rejects.toBeInstanceOf(BadRequestError);
     expect(jobs.buildWorkerJob).not.toHaveBeenCalled();
@@ -148,7 +163,7 @@ describe('JobCreator', function () {
     jobs.create.mockRejectedValue(new ConflictError(`Job '${name}' already exists`));
     jobs.get.mockResolvedValue(existing(runId));
 
-    const result: Promise<StationJobResult> = creator.createForStation(request);
+    const result: Promise<StationJobResult> = creator.createForStation(message);
 
     await expect(result).rejects.toBeInstanceOf(ConflictError);
     expect(jobs.get).toHaveBeenCalledWith(name);
@@ -160,9 +175,25 @@ describe('JobCreator', function () {
   ])('should throw on $label', async function ({ error }) {
     jobs.create.mockRejectedValue(error);
 
-    const result: Promise<StationJobResult> = creator.createForStation(request);
+    const result: Promise<StationJobResult> = creator.createForStation(message);
 
     await expect(result).rejects.toBe(error);
+  });
+
+  it('should read the default model for every Job', async function () {
+    const defaultModel: Mock<() => string> = vi
+      .fn()
+      .mockReturnValueOnce('m-1')
+      .mockReturnValueOnce('m-2');
+    const reading: JobCreator = new JobCreator(jobs, { ...config(), defaultModel });
+
+    await reading.createForStation(message);
+    await reading.createForStation(message);
+
+    expect(jobs.buildWorkerJob.mock.calls.map(([spec]) => spec)).toMatchObject([
+      { template: { model: 'm-1' } },
+      { template: { model: 'm-2' } },
+    ]);
   });
 
   it('should throw without creating when the template cannot be read', async function () {
@@ -172,15 +203,16 @@ describe('JobCreator', function () {
       throw error;
     });
 
-    const result: Promise<StationJobResult> = creator.createForStation(request);
+    const result: Promise<StationJobResult> = creator.createForStation(message);
 
     await expect(result).rejects.toBe(error);
     expect(jobs.create).not.toHaveBeenCalled();
   });
 
-  describe('with the real JobsRepository', function () {
+  describe('with the real JobsRepository and the agent template', function () {
     let createNamespacedJob: Mock<(args: { body: V1Job }) => Promise<V1Job>>;
     let readNamespacedJob: Mock<(args: { name: string }) => Promise<V1Job>>;
+    let repository: JobsRepository;
     let real: JobCreator;
 
     beforeEach(function () {
@@ -190,45 +222,55 @@ describe('JobCreator', function () {
         createNamespacedJob,
         readNamespacedJob,
       } as unknown as BatchV1Api;
-      const repository: JobsRepository = new JobsRepository(
+
+      repository = new JobsRepository(
         batchApi,
         'grey-mother',
         'runner-controller',
         LABEL_PREFIX,
-        () => TEMPLATE,
+        (values) => loadJobTemplate(AGENT_TEMPLATE, values),
       );
-
-      real = new JobCreator(repository, CONFIG);
+      real = new JobCreator(repository, config());
     });
 
-    it('should send the run env and run-id label next to the template image and Secret', async function () {
+    it('should fill the template with the run and keep its containers', async function () {
       const name: string = jobName(request);
 
-      await real.createForStation(request);
+      await real.createForStation(message);
 
       const body: V1Job = createNamespacedJob.mock.calls[0][0].body;
+      const pod = body.spec?.template.spec;
+      const agentEnv: V1EnvVar[] | undefined = pod?.containers[0].env;
+      const prepareEnv: V1EnvVar[] | undefined = pod?.initContainers?.[0].env;
 
       expect(body.metadata?.name).toBe(name);
       expect(body.spec?.activeDeadlineSeconds).toBe(DEADLINE_SECONDS);
-      expect(body.metadata?.labels).toEqual({
+      expect(body.metadata?.labels).toMatchObject({
         'forge/run-id': runId,
         'forge/managed-by': 'runner-controller',
+        'run-id': runId,
+        'agent-type': 'code',
       });
-
+      expect(body.metadata?.annotations).toEqual({ 'ticket-id': ticketId });
       expect(body.spec?.template.metadata?.labels).toEqual(body.metadata?.labels);
-      expect(body.spec?.template.spec?.containers).toEqual([
-        {
-          name: 'worker',
-          image: 'forge-run:1',
-          envFrom: [{ secretRef: { name: 'forge-worker' } }],
-          env: [
-            { name: 'FORGE_RUN_ID', value: runId },
-            { name: 'FORGE_TICKET', value: 'FAC-123' },
-            { name: 'FORGE_STATION', value: 'build' },
-            { name: 'FORGE_ATTEMPT', value: '2' },
-          ],
-        },
-      ]);
+
+      // NOTE: no 'worker' container is added; the agent's own containers run the station.
+      expect(pod?.containers.map(({ name: container }) => container)).toEqual(['agent']);
+      expect(pod?.initContainers?.map(({ name: container }) => container)).toEqual(['prepare']);
+      expect(envValue(agentEnv, 'RUN_ID')).toBe(runId);
+      expect(envValue(agentEnv, 'AGENT_TYPE')).toBe('code');
+      expect(envValue(agentEnv, 'TICKET_ID')).toBe(ticketId);
+      expect(envValue(agentEnv, 'LLM_MODEL')).toBe(MODEL);
+      expect(envValue(prepareEnv, 'RUN_ID')).toBe(runId);
+      expect(JSON.stringify(body)).not.toContain('__');
+    });
+
+    it('should create nothing when the template cannot be filled', async function () {
+      const noModel: JobCreator = new JobCreator(repository, config(''));
+      const result: Promise<StationJobResult> = noModel.createForStation(message);
+
+      await expect(result).rejects.toBeInstanceOf(TemplateValueError);
+      expect(createNamespacedJob).not.toHaveBeenCalled();
     });
 
     it('should resolve created false when Kubernetes answers 409', async function () {
@@ -240,7 +282,7 @@ describe('JobCreator', function () {
         metadata: { name, labels: { 'forge/run-id': runId } },
       });
 
-      const result: StationJobResult = await real.createForStation(request);
+      const result: StationJobResult = await real.createForStation(message);
 
       expect(result).toEqual({ name, created: false });
     });

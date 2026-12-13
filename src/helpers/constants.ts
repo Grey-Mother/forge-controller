@@ -38,10 +38,4 @@ export const WorkerJob = {
   NAME_EDGE_DASHES: /^-+|-+$/g,
   // NOTE: a run id is a UUID (any case), so it is also a valid label value.
   RUN_ID_PATTERN: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-  ENV: {
-    RUN_ID: 'FORGE_RUN_ID',
-    TICKET: 'FORGE_TICKET',
-    STATION: 'FORGE_STATION',
-    ATTEMPT: 'FORGE_ATTEMPT',
-  },
 } as const;

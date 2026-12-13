@@ -1,4 +1,7 @@
 import { JobCreatorConfig, StationJobRequest, StationJobResult } from './runner.types';
+import { TemplateValues } from '../integrations/k8s/k8s.template';
+import { templateValuesFor } from './template-values';
+import { StationRequested } from './station.message';
 import { BadRequestError, ConflictError } from '../helpers/errors';
 import { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import { LabelKeys } from '../integrations/k8s/k8s.labels';
@@ -8,24 +11,23 @@ import { logger } from '../helpers/logger';
 import { jobName } from './job-name';
 
 // NOTE: checked here, since the run id becomes a label value and Kubernetes would blame the template.
-function normalizedRun(request: StationJobRequest): StationJobRequest {
-  if (!WorkerJob.RUN_ID_PATTERN.test(request.runId))
-    throw new BadRequestError(`Run id '${request.runId}' is not a UUID`);
+function normalizedRun({
+  run_id,
+  ticket_key,
+  station,
+  attempt,
+}: StationRequested): StationJobRequest {
+  if (!WorkerJob.RUN_ID_PATTERN.test(run_id))
+    throw new BadRequestError(`Run id '${run_id}' is not a UUID`);
 
-  const run: StationJobRequest = { ...request, runId: request.runId.toLowerCase() };
-
-  return run;
-}
-
-function workerEnv({ runId, ticket, station, attempt }: StationJobRequest): Record<string, string> {
-  const env: Record<string, string> = {
-    [WorkerJob.ENV.RUN_ID]: runId,
-    [WorkerJob.ENV.TICKET]: ticket,
-    [WorkerJob.ENV.STATION]: station,
-    [WorkerJob.ENV.ATTEMPT]: String(attempt),
+  const run: StationJobRequest = {
+    runId: run_id.toLowerCase(),
+    ticket: ticket_key,
+    station,
+    attempt,
   };
 
-  return env;
+  return run;
 }
 
 // NOTE: the run id is a checked UUID, so it is a valid label value; ticket and station may not be.
@@ -42,14 +44,16 @@ export class JobCreator {
     private readonly config: JobCreatorConfig,
   ) {}
 
-  async createForStation(request: StationJobRequest): Promise<StationJobResult> {
-    const run: StationJobRequest = normalizedRun(request);
+  // NOTE: the run reaches the worker through the template's placeholders, not env: the agent's
+  // template has no 'worker' container to put env on. Station and attempt are only in the name.
+  async createForStation(message: StationRequested): Promise<StationJobResult> {
+    const run: StationJobRequest = normalizedRun(message);
     const name: string = jobName(run);
-    const env: Record<string, string> = workerEnv(run);
+    const template: TemplateValues = templateValuesFor(message, this.config.defaultModel());
     const labels: Record<string, string> = runLabels(this.jobs.labels, run);
     const job: V1Job = this.jobs.buildWorkerJob({
       name,
-      env,
+      template,
       labels,
       ttlSecondsAfterFinished: this.config.ttlSecondsAfterFinished,
       activeDeadlineSeconds: this.config.activeDeadlineSeconds,
