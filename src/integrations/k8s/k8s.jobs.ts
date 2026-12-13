@@ -163,6 +163,7 @@ export class JobsRepository {
         namespace: this.namespace,
         body: job,
       });
+
       const created: V1Job = await withTimeout(request, this.requestTimeoutMs);
 
       return created;
@@ -189,6 +190,7 @@ export class JobsRepository {
         name,
         namespace: this.namespace,
       });
+
       const found: V1Job = await withTimeout(request, this.requestTimeoutMs);
 
       return found;
@@ -204,6 +206,7 @@ export class JobsRepository {
       namespace: this.namespace,
       ...(labelSelector && { labelSelector }),
     });
+
     const { items }: V1JobList = await withTimeout(request, this.requestTimeoutMs);
 
     return items;

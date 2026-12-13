@@ -68,8 +68,8 @@ run (AlreadyExists). A crash or rebalance before the commit redelivers the messa
 AlreadyExists and commits, so a run never gets a second worker. While the flow waits, the consumer
 heartbeats on its own timer, so no heartbeat is passed to the gate.
 
-`max_workers` is a soft limit: replicas do not coordinate, so each can briefly overshoot it by its
-in-flight messages.
+`max_workers` is a soft limit: replicas do not coordinate, so the count can briefly go
+over by up to one Job per replica (each replica handles one message at a time).
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
 are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails, `forge_api` when

@@ -480,7 +480,7 @@ describe('JobsRepository', function () {
         call: (repo: JobsRepository): Promise<unknown> => repo.countRunning(),
       },
     ])('should reject $method when the API server never answers', async function ({ call }) {
-      const never: Promise<never> = new Promise<never>(() => {});
+      const never: Promise<never> = new Promise<never>((): void => {});
 
       api.createNamespacedJob.mockReturnValue(never);
       api.readNamespacedJob.mockReturnValue(never);

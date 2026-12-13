@@ -1,6 +1,6 @@
-import { TicketCheck } from './ticket-check';
-import { JobCreator } from './job-creator';
-import { CapacityGate } from './capacity';
+import type { TicketCheck } from './ticket-check';
+import type { JobCreator } from './job-creator';
+import type { CapacityGate } from './capacity';
 
 // NOTE: the same run always maps to the same Job name.
 export interface StationJobRequest {

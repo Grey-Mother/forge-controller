@@ -744,7 +744,7 @@ describe('StationRequestedHandler with the real flow and JobCreator', function (
   const CREATOR_CONFIG: JobCreatorConfig = {
     ttlSecondsAfterFinished: 3600,
     activeDeadlineSeconds: 3600,
-    defaultModel: () => 'claude-opus-5-5',
+    defaultModel: (): string => 'claude-opus-5-5',
   };
 
   let jobs: MemoryJobs;

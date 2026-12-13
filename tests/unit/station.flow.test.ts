@@ -223,7 +223,7 @@ describe('createStationFlow', function () {
     const CREATOR_CONFIG: JobCreatorConfig = {
       ttlSecondsAfterFinished: 3600,
       activeDeadlineSeconds: 3600,
-      defaultModel: () => 'claude-opus-5-5',
+      defaultModel: (): string => 'claude-opus-5-5',
     };
 
     // NOTE: a fresh creator and gate per call, as after a pod restart.
