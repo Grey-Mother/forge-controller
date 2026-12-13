@@ -23,3 +23,19 @@ export const Common = {
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
 };
+
+export const WorkerJob = {
+  // NOTE: the job-name label Kubernetes puts on the pod caps the Job name at 63 characters.
+  NAME_MAX_LENGTH: 63,
+  NAME_HASH_LENGTH: 8,
+  NAME_HASH_ALGORITHM: 'sha256',
+  NAME_HASH_ENCODING: 'hex',
+  NAME_SEPARATOR: '-',
+  // NOTE: the room left for the readable part after '-' and the hash.
+  NAME_PREFIX_MAX_LENGTH: 54,
+  // NOTE: runs of characters a DNS-1123 label cannot hold become one '-'.
+  NAME_INVALID_CHARS: /[^a-z0-9]+/g,
+  NAME_EDGE_DASHES: /^-+|-+$/g,
+  // NOTE: a run id is a UUID (any case), so it is also a valid label value.
+  RUN_ID_PATTERN: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+} as const;

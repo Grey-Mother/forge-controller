@@ -145,6 +145,47 @@ describe('JobsRepository', function () {
       expect(TEMPLATE.spec?.template.spec?.containers[0].image).toBe('placeholder');
     });
 
+    it('should keep the template image and its Secret reference when the run gives no image', function () {
+      const withSecret = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: {
+            template: {
+              spec: {
+                containers: [
+                  {
+                    name: 'worker',
+                    image: 'forge-run:1',
+                    envFrom: [{ secretRef: { name: 'forge-worker' } }],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      );
+
+      expect(
+        withSecret.buildWorkerJob({
+          name: 'a',
+          env: { FORGE_TICKET: 'FAC-123' },
+          ttlSecondsAfterFinished: 60,
+        }).spec?.template.spec?.containers,
+      ).toEqual([
+        {
+          name: 'worker',
+          image: 'forge-run:1',
+          envFrom: [{ secretRef: { name: 'forge-worker' } }],
+          env: [{ name: 'FORGE_TICKET', value: 'FAC-123' }],
+        },
+      ]);
+    });
+
     it('should add a worker container when the template has none', function () {
       const bare = new JobsRepository(
         api as unknown as BatchV1Api,
@@ -236,6 +277,24 @@ describe('JobsRepository', function () {
 
       expect(readTemplate).toHaveBeenNthCalledWith(1, template);
       expect(readTemplate).toHaveBeenNthCalledWith(2, undefined);
+    });
+
+    it('should make no Job when neither the run nor the template worker gives an image', function () {
+      const noImage = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: { template: { spec: { containers: [{ name: 'worker' }] } } },
+        }),
+      );
+
+      expect(() =>
+        noImage.buildWorkerJob({ name: 'a', env: { A: 'b' }, ttlSecondsAfterFinished: 60 }),
+      ).toThrow("Worker Job 'a' has no image");
     });
 
     it('should keep a template env var whose name is an Object.prototype key', function () {

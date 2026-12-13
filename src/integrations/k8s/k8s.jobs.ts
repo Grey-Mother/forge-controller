@@ -135,6 +135,12 @@ export class JobsRepository {
       ...(env.length && { env }),
     };
 
+    // NOTE: the image is optional for the run, so the template must give one when the run does not.
+    if (!worker.image)
+      throw new Error(
+        `Worker Job '${spec.name}' has no image: give one in the run or in the template's '${WORKER_CONTAINER}' container`,
+      );
+
     return template
       ? containers.map((c) => (c === template ? worker : c))
       : [...containers, worker];

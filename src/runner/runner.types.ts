@@ -1,0 +1,21 @@
+// NOTE: the same run always maps to the same Job name.
+export interface StationJobRequest {
+  // NOTE: the message's run_id, so the Job can be traced back to its run.
+  runId: string;
+  ticket: string;
+  station: string;
+  attempt: number;
+}
+
+export interface StationJobResult {
+  name: string;
+  created: boolean;
+}
+
+export interface JobCreatorConfig {
+  ttlSecondsAfterFinished: number;
+  // NOTE: a pod that never starts (bad image, missing Secret) fails after this instead of holding a slot.
+  activeDeadlineSeconds: number;
+  // NOTE: the model for a run, since a station request names none: the template's default, read per Job.
+  defaultModel: () => string;
+}
