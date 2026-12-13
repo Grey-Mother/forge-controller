@@ -73,6 +73,7 @@ describe('ForgeApiClient.getTicket', function () {
     expect(requests[0].url).toBe(`/v1/tickets/${ID}`);
     expect(requests[0].headers.authorization).toBeUndefined();
     expect(requests[0].headers['x-request-id']).toBe('station.requested-0-42');
+    expect(requests[0].headers['x-user-id']).toBe('*');
   });
 
   it("should resolve undefined for forge-api's missing-ticket 404", async function () {
