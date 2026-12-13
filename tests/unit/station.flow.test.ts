@@ -1,4 +1,5 @@
 import { LabelKeys, labelKeys } from '../../src/integrations/k8s/k8s.labels';
+import { FlowContext, StationFlow } from '../../src/runner/station.consumer';
 import { Ticket } from '../../src/integrations/forge-api/forge-api.client';
 import { WorkerJobSpec } from '../../src/integrations/k8s/k8s.jobs';
 import { StationRequested } from '../../src/runner/station.message';
@@ -6,7 +7,6 @@ import { StationJobRequest } from '../../src/runner/runner.types';
 import { createStationFlow } from '../../src/runner/station.flow';
 import { JobCreatorConfig } from '../../src/runner/runner.types';
 import { StationJobResult } from '../../src/runner/runner.types';
-import { StationFlow } from '../../src/runner/station.consumer';
 import { JobCreator } from '../../src/runner/job-creator';
 import { ConflictError } from '../../src/helpers/errors';
 import { CapacityGate } from '../../src/runner/capacity';
@@ -24,6 +24,8 @@ vi.mock('../../src/helpers/logger', () => ({ logger }));
 
 describe('createStationFlow', function () {
   const MAX_WORKERS: number = 2;
+  // NOTE: one below max_workers, so the gate admits.
+  const ROOM: number = 1;
   const RETRY_INTERVAL_MS: number = 15_000;
   const REQUEST_ID: string = 'forge.station.requested-0-42';
   const CREATED_LOG: string = 'Worker Job exists; committing the request';
@@ -33,6 +35,7 @@ describe('createStationFlow', function () {
   let message: StationRequested;
   let ticket: Ticket;
   let controller: AbortController;
+  let ctx: FlowContext;
   let waitForTicket: Mock<() => Promise<Ticket | undefined>>;
   let countRunning: Mock<() => Promise<number>>;
   let sleep: Mock<(ms: number, signal?: AbortSignal) => Promise<void>>;
@@ -54,13 +57,11 @@ describe('createStationFlow', function () {
     };
     ticket = { id: ticketId, key: 'GM-42', title: 't', status: 'ready', repositories: [] };
     controller = new AbortController();
-    waitForTicket = vi.fn(async (): Promise<Ticket | undefined> => ticket);
-    countRunning = vi.fn(async (): Promise<number> => MAX_WORKERS - 1);
-    sleep = vi.fn(async (): Promise<void> => undefined);
-    createForStation = vi.fn(async (): Promise<StationJobResult> => ({
-      name: 'gm-42-build-1',
-      created: true,
-    }));
+    ctx = { requestId: REQUEST_ID, signal: controller.signal };
+    waitForTicket = vi.fn().mockResolvedValue(ticket);
+    countRunning = vi.fn().mockResolvedValue(ROOM);
+    sleep = vi.fn().mockResolvedValue(undefined);
+    createForStation = vi.fn().mockResolvedValue({ name: 'gm-42-build-1', created: true });
 
     const capacity: CapacityGate = new CapacityGate(
       { countRunning },
@@ -78,9 +79,9 @@ describe('createStationFlow', function () {
   it('should resolve with no count and no Job when the ticket is not found', async function () {
     waitForTicket.mockResolvedValue(undefined);
 
-    await expect(
-      flow(message, { requestId: REQUEST_ID, signal: controller.signal }),
-    ).resolves.toBeUndefined();
+    const result: Promise<void> = flow(message, ctx);
+
+    await expect(result).resolves.toBeUndefined();
     expect(waitForTicket).toHaveBeenCalledWith(
       { ticketId, requestId: REQUEST_ID },
       { signal: controller.signal },
@@ -90,13 +91,12 @@ describe('createStationFlow', function () {
   });
 
   it('should create the Job at once when there is room, then resolve', async function () {
-    await expect(
-      flow(message, { requestId: REQUEST_ID, signal: controller.signal }),
-    ).resolves.toBeUndefined();
+    const result: Promise<void> = flow(message, ctx);
+
+    await expect(result).resolves.toBeUndefined();
     expect(countRunning).toHaveBeenCalledTimes(1);
     expect(sleep).not.toHaveBeenCalled();
-    expect(createForStation).toHaveBeenCalledTimes(1);
-    expect(createForStation).toHaveBeenCalledWith(message);
+    expect(createForStation).toHaveBeenCalledExactlyOnceWith(message);
     expect(logger.info).toHaveBeenCalledWith(
       {
         job: 'gm-42-build-1',
@@ -116,11 +116,11 @@ describe('createStationFlow', function () {
     countRunning
       .mockResolvedValueOnce(MAX_WORKERS)
       .mockResolvedValueOnce(MAX_WORKERS)
-      .mockResolvedValueOnce(MAX_WORKERS - 1);
+      .mockResolvedValueOnce(ROOM);
 
-    await expect(
-      flow(message, { requestId: REQUEST_ID, signal: controller.signal }),
-    ).resolves.toBeUndefined();
+    const result: Promise<void> = flow(message, ctx);
+
+    await expect(result).resolves.toBeUndefined();
     expect(countRunning).toHaveBeenCalledTimes(3);
     expect(sleep.mock.calls).toEqual([
       [RETRY_INTERVAL_MS, controller.signal],
@@ -132,9 +132,9 @@ describe('createStationFlow', function () {
   it('should wait as if full when the count fails, then create', async function () {
     countRunning.mockRejectedValueOnce(new Error('Kubernetes API unavailable'));
 
-    await expect(
-      flow(message, { requestId: REQUEST_ID, signal: controller.signal }),
-    ).resolves.toBeUndefined();
+    const result: Promise<void> = flow(message, ctx);
+
+    await expect(result).resolves.toBeUndefined();
     expect(countRunning).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenCalledExactlyOnceWith(RETRY_INTERVAL_MS, controller.signal);
     expect(createForStation).toHaveBeenCalledTimes(1);
@@ -155,15 +155,12 @@ describe('createStationFlow', function () {
 
     countRunning.mockResolvedValue(MAX_WORKERS);
 
-    const running: Promise<void> = waiting(message, {
-      requestId: REQUEST_ID,
-      signal: controller.signal,
-    });
+    const result: Promise<void> = waiting(message, ctx);
 
     await vi.waitFor(() => expect(countRunning).toHaveBeenCalled());
     controller.abort(reason);
 
-    await expect(running).rejects.toMatchObject({
+    await expect(result).rejects.toMatchObject({
       name: 'AbortError',
       message: 'The operation was aborted',
       cause: reason,
@@ -177,12 +174,12 @@ describe('createStationFlow', function () {
     countRunning.mockImplementation(async (): Promise<number> => {
       controller.abort(reason);
 
-      return MAX_WORKERS - 1;
+      return ROOM;
     });
 
-    await expect(flow(message, { requestId: REQUEST_ID, signal: controller.signal })).rejects.toBe(
-      reason,
-    );
+    const result: Promise<void> = flow(message, ctx);
+
+    await expect(result).rejects.toBe(reason);
     expect(createForStation).not.toHaveBeenCalled();
   });
 
@@ -195,9 +192,9 @@ describe('createStationFlow', function () {
       return ticket;
     });
 
-    await expect(flow(message, { requestId: REQUEST_ID, signal: controller.signal })).rejects.toBe(
-      reason,
-    );
+    const result: Promise<void> = flow(message, ctx);
+
+    await expect(result).rejects.toBe(reason);
     expect(countRunning).not.toHaveBeenCalled();
   });
 
@@ -206,9 +203,9 @@ describe('createStationFlow', function () {
 
     waitForTicket.mockRejectedValue(error);
 
-    await expect(flow(message, { requestId: REQUEST_ID, signal: controller.signal })).rejects.toBe(
-      error,
-    );
+    const result: Promise<void> = flow(message, ctx);
+
+    await expect(result).rejects.toBe(error);
     expect(createForStation).not.toHaveBeenCalled();
   });
 
@@ -234,9 +231,11 @@ describe('createStationFlow', function () {
       const jobs: MemoryJobs = {
         store,
         labels: labelKeys(LABEL_PREFIX),
-        buildWorkerJob: vi.fn(({ name, labels }: WorkerJobSpec): V1Job => ({
-          metadata: { name, labels },
-        })),
+        buildWorkerJob: vi.fn(({ name, labels }: WorkerJobSpec): V1Job => {
+          const job: V1Job = { metadata: { name, labels } };
+
+          return job;
+        }),
         create: vi.fn(async (job: V1Job): Promise<V1Job> => {
           const name: string = job.metadata?.name ?? '';
 
@@ -246,7 +245,11 @@ describe('createStationFlow', function () {
 
           return job;
         }),
-        get: vi.fn(async (name: string): Promise<V1Job | undefined> => store.get(name)),
+        get: vi.fn(async (name: string): Promise<V1Job | undefined> => {
+          const job: V1Job | undefined = store.get(name);
+
+          return job;
+        }),
       };
 
       return jobs;
@@ -280,17 +283,18 @@ describe('createStationFlow', function () {
     });
 
     it('should start one worker when a crash before commit redelivers the message', async function () {
-      const signal: AbortSignal = controller.signal;
+      const first: Promise<void> = restartedFlow(jobs)(message, ctx);
 
-      await expect(
-        restartedFlow(jobs)(message, { requestId: REQUEST_ID, signal }),
-      ).resolves.toBeUndefined();
-      await expect(
-        restartedFlow(jobs)({ ...message }, { requestId: REQUEST_ID, signal }),
-      ).resolves.toBeUndefined();
+      await expect(first).resolves.toBeUndefined();
 
+      const redelivered: Promise<void> = restartedFlow(jobs)({ ...message }, ctx);
+
+      await expect(redelivered).resolves.toBeUndefined();
+
+      const names: string[] = [...jobs.store.keys()];
+
+      expect(names).toEqual([name]);
       expect(jobs.create).toHaveBeenCalledTimes(2);
-      expect([...jobs.store.keys()]).toEqual([name]);
       expect(logger.info).toHaveBeenCalledWith(
         expect.objectContaining({ job: name, created: true, runId }),
         CREATED_LOG,
@@ -302,15 +306,17 @@ describe('createStationFlow', function () {
     });
 
     it('should start one worker when two flows take the same message at once', async function () {
-      const signal: AbortSignal = controller.signal;
       const both: Promise<void[]> = Promise.all([
-        restartedFlow(jobs)(message, { requestId: REQUEST_ID, signal }),
-        restartedFlow(jobs)({ ...message }, { requestId: REQUEST_ID, signal }),
+        restartedFlow(jobs)(message, ctx),
+        restartedFlow(jobs)({ ...message }, ctx),
       ]);
 
       await expect(both).resolves.toEqual([undefined, undefined]);
+
+      const names: string[] = [...jobs.store.keys()];
+
+      expect(names).toEqual([name]);
       expect(jobs.create).toHaveBeenCalledTimes(2);
-      expect([...jobs.store.keys()]).toEqual([name]);
     });
 
     it('should reject when Kubernetes rejects the Job', async function () {
@@ -318,17 +324,20 @@ describe('createStationFlow', function () {
 
       jobs.create.mockRejectedValue(error);
 
-      await expect(
-        restartedFlow(jobs)(message, { requestId: REQUEST_ID, signal: controller.signal }),
-      ).rejects.toBe(error);
+      const result: Promise<void> = restartedFlow(jobs)(message, ctx);
+
+      await expect(result).rejects.toBe(error);
     });
 
     it('should reject when the existing Job is gone', async function () {
       jobs.create.mockRejectedValue(new ConflictError(`Job '${name}' already exists`));
 
-      await expect(
-        restartedFlow(jobs)(message, { requestId: REQUEST_ID, signal: controller.signal }),
-      ).rejects.toThrow(`Job '${name}' is gone or being deleted; retry the run`);
+      const result: Promise<void> = restartedFlow(jobs)(message, ctx);
+
+      await expect(result).rejects.toMatchObject({
+        message: `Job '${name}' is gone or being deleted; retry the run`,
+      });
+      await expect(result).rejects.toBeInstanceOf(ConflictError);
     });
 
     it('should reject when the existing Job belongs to another run', async function () {
@@ -336,9 +345,12 @@ describe('createStationFlow', function () {
 
       jobs.store.set(name, { metadata: { name, labels: { 'forge/run-id': otherRunId } } });
 
-      await expect(
-        restartedFlow(jobs)(message, { requestId: REQUEST_ID, signal: controller.signal }),
-      ).rejects.toThrow(`Job '${name}' belongs to run '${otherRunId}', not '${runId}'`);
+      const result: Promise<void> = restartedFlow(jobs)(message, ctx);
+
+      await expect(result).rejects.toMatchObject({
+        message: `Job '${name}' belongs to run '${otherRunId}', not '${runId}'`,
+      });
+      await expect(result).rejects.toBeInstanceOf(ConflictError);
       expect(jobs.store.size).toBe(1);
     });
   });

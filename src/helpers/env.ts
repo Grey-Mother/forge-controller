@@ -1,4 +1,4 @@
-import { cleanEnv, str, num, bool, url, makeValidator } from 'envalid';
+import { cleanEnv, str, num, bool, url, makeValidator, BaseValidator } from 'envalid';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -42,7 +42,7 @@ function isPositive(value: number): boolean {
 }
 
 // NOTE: Kubernetes rejects an activeDeadlineSeconds of 0, so it must be at least 1.
-const positiveInt = makeValidator<number>((input: string): number => {
+const positiveInt: BaseValidator<number> = makeValidator<number>((input: string): number => {
   const coerced: number = Number(input);
 
   if (!Number.isInteger(coerced) || !isPositive(coerced))
