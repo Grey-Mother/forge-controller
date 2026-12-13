@@ -9,9 +9,16 @@ import {
   StationFlowError,
   StationRequestedHandler,
 } from '../../src/runner/station.consumer';
+import { Ticket } from '../../src/integrations/forge-api/forge-api.client';
+import { createStationFlow } from '../../src/runner/station.flow';
+import { JobCreatorConfig } from '../../src/runner/runner.types';
 import { KafkaJSError, type EachMessagePayload } from 'kafkajs';
+import { MemoryJobs, memoryJobs } from '../utils/memory-jobs';
+import { JobCreator } from '../../src/runner/job-creator';
+import { CapacityGate } from '../../src/runner/capacity';
 import { register } from 'prom-client';
-import { vi } from 'vitest';
+import { randomUUID } from 'crypto';
+import { Mock, vi } from 'vitest';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 const { logger, kafka } = vi.hoisted(() => {
@@ -725,5 +732,85 @@ describe('createStationConsumer', function () {
     expect(kafka.consumer.commitOffsets).not.toHaveBeenCalled();
     expect(kafka.producer.disconnect).toHaveBeenCalled();
     expect(consumer.shutdownPriority).toBeLessThan(5);
+  });
+});
+
+describe('StationRequestedHandler with the real flow and JobCreator', function () {
+  const LABEL_PREFIX: string = 'forge';
+  const MAX_WORKERS: number = 2;
+  // NOTE: one below max_workers, so the gate admits.
+  const ROOM: number = 1;
+  const RETRY_INTERVAL_MS: number = 15_000;
+  const CREATOR_CONFIG: JobCreatorConfig = {
+    ttlSecondsAfterFinished: 3600,
+    activeDeadlineSeconds: 3600,
+    defaultModel: () => 'claude-opus-5-5',
+  };
+
+  let jobs: MemoryJobs;
+  let crash: Error;
+  let commit: Mock<(topic: string, partition: number, offset: string) => Promise<void>>;
+  let handler: StationRequestedHandler;
+  let message: EachMessagePayload;
+
+  // NOTE: the flow as index.ts wires it, with only the ticket lookup and the count stubbed.
+  function realFlow(ticket: Ticket): StationFlow {
+    const countRunning: Mock<() => Promise<number>> = vi.fn().mockResolvedValue(ROOM);
+    const waitForTicket: Mock<() => Promise<Ticket>> = vi.fn().mockResolvedValue(ticket);
+    const capacity: CapacityGate = new CapacityGate(
+      { countRunning },
+      { maxWorkers: MAX_WORKERS, retryIntervalMs: RETRY_INTERVAL_MS },
+    );
+
+    const jobCreator: JobCreator = new JobCreator(jobs, CREATOR_CONFIG);
+    const flow: StationFlow = createStationFlow({
+      ticketCheck: { waitForTicket },
+      capacity,
+      jobCreator,
+    });
+
+    return flow;
+  }
+
+  beforeEach(function () {
+    const ticketId: string = randomUUID();
+    const ticket: Ticket = {
+      id: ticketId,
+      key: 'GM-42',
+      title: 't',
+      status: 'ready',
+      repositories: [],
+    };
+
+    const value: Record<string, unknown> = { ...valid, run_id: randomUUID(), ticket_id: ticketId };
+
+    jobs = memoryJobs(LABEL_PREFIX);
+
+    const flow: StationFlow = realFlow(ticket);
+
+    crash = new Error('pod killed before the commit landed');
+    commit = vi.fn().mockRejectedValueOnce(crash).mockResolvedValue(undefined);
+    handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+    message = payload(value);
+  });
+
+  it('should start one worker and commit the offset once when a crash before commit redelivers it', async function () {
+    const first: Promise<void> = handler.handle(message);
+
+    await expect(first).rejects.toBe(crash);
+
+    const redelivered: Promise<void> = handler.handle(message);
+
+    await expect(redelivered).resolves.toBeUndefined();
+
+    const names: string[] = [...jobs.store.keys()];
+
+    expect(names).toHaveLength(1);
+    expect(commit.mock.settledResults).toEqual([
+      { type: 'rejected', value: crash },
+      { type: 'fulfilled', value: undefined },
+    ]);
+
+    expect(commit).toHaveBeenNthCalledWith(2, TOPIC, 2, '41');
   });
 });
