@@ -8,7 +8,8 @@ import { logger } from '../../helpers/logger';
  *   required.
  * - Errors are `{ description }`. A missing ticket is a 404 with the description
  *   `Ticket '<id>' does not exist`; a malformed id is a 400 from the request validator.
- * - The route needs no auth, so no `Authorization` header is sent.
+ * - The route needs no auth, so no `Authorization` header is sent. It does need `X-User-Id`;
+ *   the controller is no user, so it sends the wildcard `*`.
  */
 
 /** forge-api's `Ticket`: the fields the controller reads. The body carries more; they are kept. */
@@ -46,6 +47,9 @@ export interface ForgeApiConfig {
   baseUrl: string;
   timeoutMs: number;
 }
+
+// The `X-User-Id` the controller sends: it acts for no one user.
+const ANY_USER = '*';
 
 // The `format: uuid` check forge-api's request validator applies to the path id.
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -85,7 +89,7 @@ export class ForgeApiClient {
 
     try {
       response = await this.http.get(`/v1/tickets/${id}`, {
-        headers: { [Headers.X_REQUEST_ID]: requestId },
+        headers: { [Headers.X_REQUEST_ID]: requestId, [Headers.X_USER_ID]: ANY_USER },
         signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
       });
     } catch (err) {
