@@ -164,6 +164,80 @@ describe('JobsRepository', function () {
       ).toEqual([{ name: 'worker', image: 'busybox' }]);
     });
 
+    it('should leave the containers alone when the run sets nothing on the worker', function () {
+      const agentLike: V1Job = {
+        apiVersion: 'batch/v1',
+        kind: 'Job',
+        spec: {
+          template: {
+            spec: {
+              initContainers: [{ name: 'prepare', image: 'agent:1' }],
+              containers: [{ name: 'agent', image: 'agent:1' }],
+            },
+          },
+        },
+      };
+      const repository = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => agentLike,
+      );
+      const podSpec = repository.buildWorkerJob({ name: 'a', ttlSecondsAfterFinished: 60 }).spec
+        ?.template.spec;
+
+      expect(podSpec?.containers).toEqual([{ name: 'agent', image: 'agent:1' }]);
+      expect(podSpec?.initContainers).toEqual([{ name: 'prepare', image: 'agent:1' }]);
+    });
+
+    it('should keep the template worker image when the run gives none', function () {
+      const podSpec = jobs.buildWorkerJob({
+        name: 'a',
+        env: { ADDED: 'run' },
+        ttlSecondsAfterFinished: 60,
+      }).spec?.template.spec;
+
+      expect(podSpec?.containers[0]).toMatchObject({ name: 'worker', image: 'placeholder' });
+      expect(podSpec?.containers[0].env).toContainEqual({ name: 'ADDED', value: 'run' });
+    });
+
+    it('should not add a worker container without an image', function () {
+      const bare = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        () => ({
+          apiVersion: 'batch/v1',
+          kind: 'Job',
+          spec: { template: { spec: { containers: [{ name: 'agent', image: 'agent:1' }] } } },
+        }),
+      );
+
+      expect(() =>
+        bare.buildWorkerJob({ name: 'a', env: { A: 'b' }, ttlSecondsAfterFinished: 60 }),
+      ).toThrow("has no 'worker' container");
+    });
+
+    it("should give the run's template values to the template reader", function () {
+      const readTemplate = vi.fn().mockReturnValue(TEMPLATE);
+      const repository = new JobsRepository(
+        api as unknown as BatchV1Api,
+        NAMESPACE,
+        MANAGED_BY,
+        PREFIX,
+        readTemplate,
+      );
+      const template = { runId: 'run-1', agentType: 'plan', model: 'm', ticketId: 't-1' };
+
+      repository.buildWorkerJob({ name: 'a', template, ttlSecondsAfterFinished: 60 });
+      repository.buildWorkerJob({ name: 'b', image: 'busybox', ttlSecondsAfterFinished: 60 });
+
+      expect(readTemplate).toHaveBeenNthCalledWith(1, template);
+      expect(readTemplate).toHaveBeenNthCalledWith(2, undefined);
+    });
+
     it('should keep a template env var whose name is an Object.prototype key', function () {
       const proto = new JobsRepository(
         api as unknown as BatchV1Api,

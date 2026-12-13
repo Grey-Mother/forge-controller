@@ -1,12 +1,14 @@
 import { K8sController } from '../../src/servers/k8s/k8s.controller';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { PodsRepository } from '../../src/integrations/k8s/k8s.pods';
+import { loadJobTemplate, TemplateValueError } from '../../src/integrations/k8s/k8s.template';
 import { BadRequestError, NotFoundError, TooManyRequestsError } from '../../src/helpers/errors';
 import { CapacityGate } from '../../src/runner/capacity';
 import HttpStatusCodes from 'http-status-codes';
-import { V1Job } from '@kubernetes/client-node';
+import { BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { Context } from 'koa';
 import { vi } from 'vitest';
+import { join } from 'path';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/logger', () => ({
@@ -35,15 +37,18 @@ describe('K8sController', function () {
     countRunning: vi.fn(),
   };
   const pods = { get: vi.fn(), list: vi.fn(), listForJob: vi.fn() };
+  const defaultModel = vi.fn<() => string>();
   const controller = new K8sController(
     jobs as unknown as JobsRepository,
     pods as unknown as PodsRepository,
     new CapacityGate(jobs, { maxWorkers: 2, retryIntervalMs: 15_000 }),
     3600,
+    defaultModel,
   );
 
   beforeEach(function () {
     vi.resetAllMocks();
+    defaultModel.mockReturnValue('default-model');
   });
 
   it('should create a Job with the configured TTL and answer 201', async function () {
@@ -58,12 +63,64 @@ describe('K8sController', function () {
     expect(jobs.buildWorkerJob).toHaveBeenCalledWith({
       name: 'fac-1-build-1',
       image: 'busybox:1.37',
+      // What the request leaves out: the Job's name is the run id, the model is the template's.
+      template: { runId: 'fac-1-build-1', agentType: '', model: 'default-model', ticketId: '' },
       ttlSecondsAfterFinished: 3600,
     });
     expect(ctx.status).toBe(HttpStatusCodes.CREATED);
     expect(ctx.body).toMatchObject({ name: 'fac-1-build-1', running: true });
     expect(ctx.set).toHaveBeenCalledWith('X-RateLimit-Limit', '2');
     expect(ctx.set).toHaveBeenCalledWith('X-RateLimit-Remaining', '1');
+  });
+
+  it("should create a Job without an image, from the request's template values", async function () {
+    jobs.create.mockResolvedValue({ metadata: { name: 'run-1' }, status: {} });
+    jobs.countRunning.mockResolvedValue(0);
+    const ticketId: string = '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07';
+    const ctx = context({
+      body: { name: 'run-1', agentType: 'plan', model: 'anthropic/claude-opus-5-5', ticketId },
+    });
+
+    await controller.createJob(ctx);
+
+    expect(jobs.buildWorkerJob).toHaveBeenCalledWith({
+      name: 'run-1',
+      template: {
+        runId: 'run-1',
+        agentType: 'plan',
+        model: 'anthropic/claude-opus-5-5',
+        ticketId,
+      },
+      ttlSecondsAfterFinished: 3600,
+    });
+    expect(defaultModel).not.toHaveBeenCalled();
+    expect(ctx.status).toBe(HttpStatusCodes.CREATED);
+  });
+
+  it('should answer 400, naming the field, when a value cannot fill the template', async function () {
+    jobs.buildWorkerJob.mockImplementation(() => {
+      throw new TemplateValueError('agentType', '__AGENT_TYPE__', 'lower-case letters');
+    });
+    const ctx = context({ body: { name: 'run-1' } });
+
+    await expect(controller.createJob(ctx)).rejects.toMatchObject({
+      statusCode: HttpStatusCodes.BAD_REQUEST,
+      message:
+        "Cannot fill __AGENT_TYPE__ of the worker Job template: must be lower-case letters (the request's 'agentType')",
+    });
+    // Before the capacity check: a request that can never work is not told to retry.
+    expect(jobs.countRunning).not.toHaveBeenCalled();
+    expect(jobs.create).not.toHaveBeenCalled();
+  });
+
+  it('should leave a broken template a server error', async function () {
+    const broken: Error = new Error('The worker Job template has a placeholder that is not known');
+    jobs.buildWorkerJob.mockImplementation(() => {
+      throw broken;
+    });
+
+    await expect(controller.createJob(context({ body: { name: 'run-1' } }))).rejects.toBe(broken);
+    expect(jobs.create).not.toHaveBeenCalled();
   });
 
   it('should refuse with 429 and Retry-After when max_workers Jobs are running', async function () {
@@ -177,5 +234,56 @@ describe('K8sController', function () {
 
     expect(pods.list).toHaveBeenCalledWith('app=x');
     expect(ctx.body).toEqual([]);
+  });
+});
+
+// The real repository and the agent chart's template: what the route sends to Kubernetes.
+describe("K8sController with the agent chart's template", function () {
+  const createNamespacedJob = vi.fn();
+  const jobs = new JobsRepository(
+    { createNamespacedJob, listNamespacedJob: () => ({ items: [] }) } as unknown as BatchV1Api,
+    'grey-mother',
+    'runner-controller',
+    'forge',
+    (values) => loadJobTemplate(join(__dirname, '../fixtures/agent-job-template.yaml'), values),
+  );
+  const controller = new K8sController(
+    jobs,
+    {} as PodsRepository,
+    new CapacityGate(jobs, { maxWorkers: 2, retryIntervalMs: 15_000 }),
+    3600,
+    () => 'test-model',
+  );
+
+  beforeEach(function () {
+    createNamespacedJob.mockReset();
+    createNamespacedJob.mockImplementation(({ body }: { body: V1Job }) => body);
+  });
+
+  it('should create a Job with every placeholder filled and no added container', async function () {
+    const ctx = context({ body: { name: 'run-1', agentType: 'plan' } });
+
+    await controller.createJob(ctx);
+
+    const [[{ body }]] = createNamespacedJob.mock.calls as [[{ body: V1Job }]];
+    const agent = body.spec?.template.spec?.containers ?? [];
+
+    expect(ctx.status).toBe(HttpStatusCodes.CREATED);
+    expect(JSON.stringify(body)).not.toMatch(/__[A-Z_]+__/);
+    expect(body.metadata).toMatchObject({
+      name: 'run-1',
+      labels: { 'run-id': 'run-1', 'agent-type': 'plan' },
+      annotations: { 'ticket-id': '' },
+    });
+    expect(agent.map(({ name }) => name)).toEqual(['agent']);
+    expect(agent[0].env).toContainEqual({ name: 'LLM_MODEL', value: 'test-model' });
+  });
+
+  it('should answer 400 when the request leaves out the agent type', async function () {
+    await expect(controller.createJob(context({ body: { name: 'run-1' } }))).rejects.toMatchObject({
+      statusCode: HttpStatusCodes.BAD_REQUEST,
+      message: expect.stringContaining('Cannot fill __AGENT_TYPE__') as string,
+    });
+    expect(createNamespacedJob).not.toHaveBeenCalled();
   });
 });

@@ -8,15 +8,24 @@ import {
   toJobSummary,
   toPodSummary,
 } from './k8s.types';
-import { JobsRepository } from '../../integrations/k8s/k8s.jobs';
+import { JobsRepository, WorkerJobSpec } from '../../integrations/k8s/k8s.jobs';
 import { PodsRepository } from '../../integrations/k8s/k8s.pods';
 import { isJobRunning } from '../../integrations/k8s/k8s.labels';
-import { NotFoundError, TooManyRequestsError } from '../../helpers/errors';
+import { TemplateValueError, TemplateValues } from '../../integrations/k8s/k8s.template';
+import { BadRequestError, NotFoundError, TooManyRequestsError } from '../../helpers/errors';
 import { CapacityDecision, CapacityGate } from '../../runner/capacity';
 import { parseInput } from '../../helpers/validation';
 import { V1Job, V1Pod } from '@kubernetes/client-node';
 import HttpStatusCodes from 'http-status-codes';
 import { Context } from 'koa';
+
+// The request field behind each template value, for the 400 that says which one to fix.
+const REQUEST_FIELDS: Record<keyof TemplateValues, string> = {
+  runId: 'name',
+  agentType: 'agentType',
+  model: 'model',
+  ticketId: 'ticketId',
+};
 
 /**
  * Debug access to the controller's namespace. Responses are trimmed summaries, not the raw
@@ -28,6 +37,8 @@ export class K8sController {
     private readonly pods: PodsRepository,
     private readonly capacity: CapacityGate,
     private readonly jobTtlSeconds: number,
+    // The model for a Job whose request names none; read for every Job, like the template.
+    private readonly defaultModel: () => string,
   ) {}
 
   async listJobs(ctx: Context): Promise<void> {
@@ -59,7 +70,20 @@ export class K8sController {
   }
 
   async createJob(ctx: Context): Promise<void> {
-    const input = parseInput(createJobSchema, ctx.request.body);
+    const { agentType, model, ticketId, ...input } = parseInput(createJobSchema, ctx.request.body);
+    const template: TemplateValues = {
+      // The agent's contract: the run id is the Job's name.
+      runId: input.name,
+      agentType: agentType ?? '',
+      model: model ?? this.defaultModel(),
+      ticketId: ticketId ?? '',
+    };
+    // Built before the capacity check, so a request that can never work is a 400, not a 429.
+    const body: V1Job = this.buildJob({
+      ...input,
+      template,
+      ttlSecondsAfterFinished: this.jobTtlSeconds,
+    });
     const decision: CapacityDecision = await this.capacity.check();
 
     setCapacityHeaders(ctx, decision);
@@ -73,12 +97,23 @@ export class K8sController {
       );
     }
 
-    const job: V1Job = await this.jobs.create(
-      this.jobs.buildWorkerJob({ ...input, ttlSecondsAfterFinished: this.jobTtlSeconds }),
-    );
+    const job: V1Job = await this.jobs.create(body);
 
     ctx.body = toJobSummary(job, isJobRunning(job));
     ctx.status = HttpStatusCodes.CREATED;
+  }
+
+  // A value the template's placeholder does not allow is the caller's to fix (400). Anything else
+  // that stops the build is the template's fault and stays a 500.
+  private buildJob(spec: WorkerJobSpec): V1Job {
+    try {
+      return this.jobs.buildWorkerJob(spec);
+    } catch (err) {
+      if (err instanceof TemplateValueError)
+        throw new BadRequestError(`${err.message} (the request's '${REQUEST_FIELDS[err.value]}')`);
+
+      throw err;
+    }
   }
 
   async deleteJob(ctx: Context): Promise<void> {

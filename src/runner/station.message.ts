@@ -1,9 +1,10 @@
+import { AGENT_TYPE_RULE, isAgentType } from '../integrations/k8s/k8s.template';
 import { z } from 'zod';
 
 /**
  * A `station.requested` message: run `station` for the ticket `ticket_id` (`ticket_key`, e.g. `GM-42`), across
  * `repositories` (`owner/repo`). `run_id` names this run; `attempt` tells retries of the same
- * station apart. Field names match the wire. Extra fields are ignored, so producers can add some
+ * station apart; `agent_type` says which agent does the work. Field names match the wire. Extra fields are ignored, so producers can add some
  * without breaking the runner.
  */
 // Any 8-4-4-4-12 hex id, like forge-api's `format: uuid`. z.uuid() also checks the RFC version and
@@ -33,6 +34,11 @@ const stationRequestedSchema = z.object({
   // The ticket check looks the ticket up by id (forge-api `GET /v1/tickets/{id}`); the key is for logs.
   ticket_key: key,
   station: key,
+  // Which agent runs the station (plan, code, review...). It names the agent's prompt and tools
+  // in the worker Job, so it is checked with the Job template's own rule for __AGENT_TYPE__.
+  // Required: forge-api sends it with every request (its stationRequestedSchema), and the station
+  // cannot stand in for it, since the build station runs the code agent.
+  agent_type: z.string().refine(isAgentType, `must be ${AGENT_TYPE_RULE}`),
   attempt: z.number().int().nonnegative().max(1000),
   repositories: z.array(repository).min(1),
 });
