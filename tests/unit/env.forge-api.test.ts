@@ -18,6 +18,7 @@ const valid: Record<string, string> = {
   KAFKA_BASE_GROUP_ID: 'forge-controller-test',
   KAFKA_SESSION_TIMEOUT: '30000',
   KAFKA_IDLE_HEARTBEAT_INTERVAL: '3000',
+  KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
   K8S_NAMESPACE: 'grey-mother',
   K8S_IN_CLUSTER: 'false',
   K8S_MANAGED_BY_LABEL: 'runner-controller',
@@ -27,6 +28,7 @@ const valid: Record<string, string> = {
   ENABLE_DEBUG_ROUTES: 'false',
   RUNNER_MAX_WORKERS: '10',
   RUNNER_RETRY_INTERVAL_MS: '15000',
+  RUNNER_STATION_CONSUMER_ENABLED: 'false',
   FORGE_API_URL: 'http://greymother-api',
   FORGE_API_TIMEOUT_MS: '5000',
 };
@@ -91,6 +93,8 @@ describe('env: forge-api settings', function () {
     ['RUNNER_RETRY_INTERVAL_MS', '-1'],
     ['RUNNER_RETRY_INTERVAL_MS', '2147483648'],
     ['RUNNER_MAX_WORKERS', '-1'],
+    ['KAFKA_STATION_REQUESTED_TOPIC', undefined],
+    ['KAFKA_STATION_REQUESTED_TOPIC', ''],
   ])('should fail fast when %s is %s', async function (key, value) {
     await expect(loadEnv({ [key]: value })).rejects.toThrow('process.exit(1)');
   });
