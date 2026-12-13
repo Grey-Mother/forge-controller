@@ -93,6 +93,7 @@ const env = cleanEnv(process.env, {
   K8S_LABEL_PREFIX: labelPrefix(),
   K8S_JOB_TTL_AFTER_FINISHED_SECONDS: nonNegativeInt(),
   K8S_JOB_TEMPLATE_PATH: str(),
+  K8S_REQUEST_TIMEOUT_MS: timerMs(),
   ENABLE_DEBUG_ROUTES: bool(),
   RUNNER_MAX_WORKERS: nonNegativeInt(), // 0 admits nothing (a pause)
   RUNNER_RETRY_INTERVAL_MS: timerMs(),

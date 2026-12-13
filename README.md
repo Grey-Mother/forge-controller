@@ -294,6 +294,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`                | Value of the `<prefix>/managed-by` label on worker Jobs.                                  |
 | `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                             | `ttlSecondsAfterFinished` on worker Jobs.                                                 |
 | `K8S_JOB_TEMPLATE_PATH`              | string | `./local/worker-job-template.yaml` | Worker Job template; `/etc/forge/job-template/job.yaml` (ConfigMap mount) in the cluster. |
+| `K8S_REQUEST_TIMEOUT_MS`             | int    | `10000`                            | Kubernetes API timeout (ms) for creating, reading and listing worker Jobs.                |
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
 | `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
 | `RUNNER_STATION_CONSUMER_ENABLED`    | bool   | `false`                            | Consume `station.requested`; see [Station consumer](#station-consumer).                   |

@@ -210,6 +210,8 @@ describe('JobCreator', function () {
   });
 
   describe('with the real JobsRepository and the agent template', function () {
+    const REQUEST_TIMEOUT_MS: number = 10_000;
+
     let createNamespacedJob: Mock<(args: { body: V1Job }) => Promise<V1Job>>;
     let readNamespacedJob: Mock<(args: { name: string }) => Promise<V1Job>>;
     let repository: JobsRepository;
@@ -228,6 +230,7 @@ describe('JobCreator', function () {
         'grey-mother',
         'runner-controller',
         LABEL_PREFIX,
+        REQUEST_TIMEOUT_MS,
         (values) => loadJobTemplate(AGENT_TEMPLATE, values),
       );
       real = new JobCreator(repository, config());

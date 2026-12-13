@@ -25,6 +25,7 @@ const valid: Record<string, string> = {
   K8S_LABEL_PREFIX: 'forge',
   K8S_JOB_TTL_AFTER_FINISHED_SECONDS: '3600',
   K8S_JOB_TEMPLATE_PATH: './local/worker-job-template.yaml',
+  K8S_REQUEST_TIMEOUT_MS: '10000',
   ENABLE_DEBUG_ROUTES: 'false',
   RUNNER_MAX_WORKERS: '10',
   RUNNER_RETRY_INTERVAL_MS: '15000',
@@ -98,6 +99,23 @@ describe('env: forge-api settings', function () {
     ['KAFKA_STATION_REQUESTED_TOPIC', ''],
   ])('should fail fast when %s is %s', async function (key, value) {
     await expect(loadEnv({ [key]: value })).rejects.toThrow('process.exit(1)');
+  });
+
+  describe('K8S_REQUEST_TIMEOUT_MS', function () {
+    it('should accept a timeout in ms', async function () {
+      await expect(loadEnv({ K8S_REQUEST_TIMEOUT_MS: '10000' })).resolves.toMatchObject({
+        K8S_REQUEST_TIMEOUT_MS: 10000,
+      });
+    });
+
+    it.each([
+      { label: 'missing', value: undefined },
+      { label: '0', value: '0' },
+      { label: 'not an integer', value: '2.5' },
+      { label: 'longer than a timer can wait', value: '2147483648' },
+    ])('should fail fast when it is $label', async function ({ value }) {
+      await expect(loadEnv({ K8S_REQUEST_TIMEOUT_MS: value })).rejects.toThrow('process.exit(1)');
+    });
   });
 
   describe('RUNNER_JOB_ACTIVE_DEADLINE_SECONDS', function () {

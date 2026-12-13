@@ -31,6 +31,7 @@ async function startServer(clients: Client[]): Promise<void> {
     env.K8S_NAMESPACE,
     env.K8S_MANAGED_BY_LABEL,
     env.K8S_LABEL_PREFIX,
+    env.K8S_REQUEST_TIMEOUT_MS,
     (values) => loadJobTemplate(env.K8S_JOB_TEMPLATE_PATH, values),
   );
   const pods: PodsRepository = new PodsRepository(K8sClient.getCoreApi(), env.K8S_NAMESPACE);

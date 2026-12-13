@@ -79,6 +79,9 @@ jobs:
   # ones by that label. After a change here, Jobs created before it are no longer counted.
   labelPrefix: forge
   managedBy: runner-controller
+  # How long the controller waits for the Kubernetes API to create, read or list Jobs before it
+  # treats the call as failed and retries.
+  requestTimeoutMs: 10000
 
 debugRoutes:
   # true: also serve /v1/k8s/*, which lists, creates and deletes Jobs directly, without the
