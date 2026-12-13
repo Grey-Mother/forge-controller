@@ -46,6 +46,14 @@ runner:
   # How long a request waits before the controller counts the running Jobs again.
   retryIntervalMs: 15000
 
+# forge-api (greymother-api), which the controller asks whether a request's ticket exists.
+forgeApi:
+  # Base URL. The default is the greymother-api Service in the same namespace.
+  url: http://greymother-api
+  # Request timeout. A timeout counts as no answer, and the request waits retryIntervalMs and
+  # asks again.
+  timeoutMs: 5000
+
 # The Jobs the controller creates. They run in the release's namespace.
 jobs:
   # ConfigMap, in the release's namespace, with the Job template every Job starts from. The
