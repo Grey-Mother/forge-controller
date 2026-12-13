@@ -39,6 +39,6 @@ export function createStationFlow({
     const result: StationJobResult = await jobCreator.createForStation(message);
     const log: StationJobLog = jobLog(message, requestId, result);
 
-    logger.info(log, 'Worker Job exists; committing the request');
+    logger.info(log, 'Worker Job exists');
   };
 }

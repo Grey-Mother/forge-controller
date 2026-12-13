@@ -28,7 +28,7 @@ describe('createStationFlow', function () {
   const ROOM: number = 1;
   const RETRY_INTERVAL_MS: number = 15_000;
   const REQUEST_ID: string = 'forge.station.requested-0-42';
-  const CREATED_LOG: string = 'Worker Job exists; committing the request';
+  const CREATED_LOG: string = 'Worker Job exists';
 
   let runId: string;
   let ticketId: string;
