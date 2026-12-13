@@ -24,7 +24,15 @@ spec:
     spec:
       containers:
         - name: worker
-          image: placeholder # Replaced by the run's image when it gives one (the HTTP route does; the runner keeps this).
+          # Local stand-in for the worker: the runner keeps this image (the HTTP route replaces it),
+          # so it must be a real one. It prints the run it was given and exits, finishing the Job.
+          image: busybox:1.36
+          command:
+            [
+              'sh',
+              '-c',
+              'echo "run=$FORGE_RUN_ID ticket=$FORGE_TICKET station=$FORGE_STATION attempt=$FORGE_ATTEMPT"',
+            ]
           resources:
             requests:
               cpu: 500m
