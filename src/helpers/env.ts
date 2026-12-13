@@ -35,6 +35,22 @@ const nonNegativeInt = makeValidator<number>((input: string): number => {
   return coerced;
 });
 
+function isPositive(value: number): boolean {
+  const positive: boolean = value > 0;
+
+  return positive;
+}
+
+// NOTE: Kubernetes rejects an activeDeadlineSeconds of 0, so it must be at least 1.
+const positiveInt = makeValidator<number>((input: string): number => {
+  const coerced: number = Number(input);
+
+  if (!Number.isInteger(coerced) || !isPositive(coerced))
+    throw new Error(`Expected a positive integer, got "${input}"`);
+
+  return coerced;
+});
+
 // A timer delay in ms. At least 1: a 0 retry interval would loop with no pause, and a 0 timeout
 // means "none". At most 2^31-1: Node clamps a longer timer to 1ms, so it would fire at once.
 const MAX_TIMER_MS = 2_147_483_647;
@@ -80,6 +96,7 @@ const env = cleanEnv(process.env, {
   ENABLE_DEBUG_ROUTES: bool(),
   RUNNER_MAX_WORKERS: nonNegativeInt(), // 0 admits nothing (a pause)
   RUNNER_RETRY_INTERVAL_MS: timerMs(),
+  RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: positiveInt(),
   // Consume station.requested. Off until Job creation (GM-016): a found ticket is held, which
   // stops consumption on the replica.
   RUNNER_STATION_CONSUMER_ENABLED: bool(),

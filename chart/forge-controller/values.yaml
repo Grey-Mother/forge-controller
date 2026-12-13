@@ -58,6 +58,9 @@ runner:
   maxWorkers: 10
   # How long a request waits before the controller counts the running Jobs again.
   retryIntervalMs: 15000
+  # activeDeadlineSeconds on every worker Job: a pod that never starts (bad image, missing
+  # Secret) fails after this instead of holding a worker slot.
+  jobActiveDeadlineSeconds: 3600
   # Consume forge.station.requested. Leave off until Job creation (GM-016) is in: until then a
   # request whose ticket exists is held uncommitted, which stops consumption on that replica.
   stationConsumerEnabled: false

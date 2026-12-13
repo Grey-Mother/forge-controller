@@ -28,6 +28,7 @@ const valid: Record<string, string> = {
   ENABLE_DEBUG_ROUTES: 'false',
   RUNNER_MAX_WORKERS: '10',
   RUNNER_RETRY_INTERVAL_MS: '15000',
+  RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: '3600',
   RUNNER_STATION_CONSUMER_ENABLED: 'false',
   FORGE_API_URL: 'http://greymother-api',
   FORGE_API_TIMEOUT_MS: '5000',
@@ -97,5 +98,27 @@ describe('env: forge-api settings', function () {
     ['KAFKA_STATION_REQUESTED_TOPIC', ''],
   ])('should fail fast when %s is %s', async function (key, value) {
     await expect(loadEnv({ [key]: value })).rejects.toThrow('process.exit(1)');
+  });
+
+  describe('RUNNER_JOB_ACTIVE_DEADLINE_SECONDS', function () {
+    it.each([
+      { value: '1', expected: 1 },
+      { value: '3600', expected: 3600 },
+    ])('should accept $value', async function ({ value, expected }) {
+      await expect(loadEnv({ RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: value })).resolves.toMatchObject({
+        RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: expected,
+      });
+    });
+
+    it.each([
+      { label: 'missing', value: undefined },
+      { label: '0', value: '0' },
+      { label: 'negative', value: '-1' },
+      { label: 'not an integer', value: '1.5' },
+    ])('should fail fast when it is $label', async function ({ value }) {
+      await expect(loadEnv({ RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: value })).rejects.toThrow(
+        'process.exit(1)',
+      );
+    });
   });
 });
