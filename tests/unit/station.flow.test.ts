@@ -267,23 +267,18 @@ describe('createStationFlow', function () {
       const names: string[] = [...jobs.store.keys()];
 
       expect(names).toEqual([name]);
-      expect(jobs.create).toHaveBeenCalledTimes(2);
-      expect(logger.info).toHaveBeenCalledWith(
-        expect.objectContaining({ job: name, created: true, runId }),
-        CREATED_LOG,
-      );
+      const createdLog: object = expect.objectContaining({ job: name, created: true, runId });
+      const existingLog: object = expect.objectContaining({ job: name, created: false, runId });
 
-      expect(logger.info).toHaveBeenCalledWith(
-        expect.objectContaining({ job: name, created: false, runId }),
-        CREATED_LOG,
-      );
+      expect(jobs.create).toHaveBeenCalledTimes(2);
+      expect(logger.info).toHaveBeenCalledWith(createdLog, CREATED_LOG);
+      expect(logger.info).toHaveBeenCalledWith(existingLog, CREATED_LOG);
     });
 
     it('should start one worker when two flows take the same message at once', async function () {
       const duplicate: StationRequested = { ...message };
       const first: Promise<void> = restartedFlow(jobs)(message, ctx);
       const second: Promise<void> = restartedFlow(jobs)(duplicate, ctx);
-
       const both: Promise<void[]> = Promise.all([first, second]);
 
       await expect(both).resolves.toEqual([undefined, undefined]);

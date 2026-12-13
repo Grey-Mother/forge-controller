@@ -9,8 +9,8 @@ import {
 import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
 import { ConflictError } from '../../helpers/errors';
 import { hasStatus, isInputRejection } from './k8s.errors';
-import { TemplateValues } from './k8s.template';
 import { withTimeout } from '../../helpers/timeout';
+import { TemplateValues } from './k8s.template';
 import HttpStatusCodes from 'http-status-codes';
 
 const WORKER_CONTAINER: string = 'worker';
