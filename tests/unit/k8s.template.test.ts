@@ -2,6 +2,7 @@ import {
   fillJobTemplate,
   loadJobTemplate,
   readDefaultModel,
+  TemplateValueError,
   TemplateValues,
 } from '../../src/integrations/k8s/k8s.template';
 import { mkdtempSync, writeFileSync } from 'fs';
@@ -38,6 +39,15 @@ describe('loadJobTemplate', function () {
   it('should fail on a missing file', function () {
     expect(() => loadJobTemplate('/nonexistent/job.yaml')).toThrow('Cannot read');
   });
+
+  it('should reject a placeholder it does not know, as startup reads it', function () {
+    const path: string = write(
+      'apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: __RUN_ID__\n  labels: { repo: __REPO__ }\n' +
+        'spec:\n  template:\n    spec:\n      containers: []\n',
+    );
+
+    expect(() => loadJobTemplate(path)).toThrow('placeholder that is not known: __REPO__');
+  });
 });
 
 const AGENT_TEMPLATE: string = join(__dirname, '../fixtures/agent-job-template.yaml');
@@ -66,20 +76,74 @@ describe('fillJobTemplate', function () {
     expect(fillJobTemplate('t: "__TICKET_ID__"', { ...VALUES, ticketId: '' })).toBe('t: ""');
   });
 
+  const ALL: string = 'a: __RUN_ID__\nb: __AGENT_TYPE__\nc: "__MODEL__"\nd: "__TICKET_ID__"\n';
+
   it.each<[string, Partial<TemplateValues>, string]>([
     ['a run id with a capital', { runId: 'Run-1' }, '__RUN_ID__'],
     ['a run id over 63 characters', { runId: 'a'.repeat(64) }, '__RUN_ID__'],
+    ['a run id that ends with a dash', { runId: 'run-1-' }, '__RUN_ID__'],
+    ['a run id that YAML reads as a number', { runId: '123' }, '__RUN_ID__'],
+    ['a run id that YAML reads as a hex number', { runId: '0x1f' }, '__RUN_ID__'],
     ['an agent type that adds a YAML key', { agentType: 'code\nx: y' }, '__AGENT_TYPE__'],
+    ['an agent type that ends with a dash', { agentType: 'code-' }, '__AGENT_TYPE__'],
+    ['an agent type over 57 characters', { agentType: 'a'.repeat(58) }, '__AGENT_TYPE__'],
+    ['an agent type that YAML reads as a boolean', { agentType: 'true' }, '__AGENT_TYPE__'],
+    ['an agent type that YAML reads as null', { agentType: 'null' }, '__AGENT_TYPE__'],
     ['an empty model', { model: '' }, '__MODEL__'],
     ['a model that closes its quotes', { model: 'm", name: "x' }, '__MODEL__'],
     ['a ticket id with a space', { ticketId: 'GM 42' }, '__TICKET_ID__'],
   ])('should reject %s', function (_name, bad, token) {
-    expect(() => fillJobTemplate('a: b', { ...VALUES, ...bad })).toThrow(`Cannot fill ${token}`);
+    expect(() => fillJobTemplate(ALL, { ...VALUES, ...bad })).toThrow(`Cannot fill ${token}`);
   });
 
-  it('should not put a rejected value in the error', function () {
-    expect(() => fillJobTemplate('a: b', { ...VALUES, model: 'secret value' })).toThrow(
-      expect.not.objectContaining({ message: expect.stringContaining('secret value') }),
+  it('should accept the longest values Kubernetes takes', function () {
+    const runId: string = `${'a'.repeat(62)}1`;
+    const agentType: string = `${'a'.repeat(56)}1`;
+
+    expect(
+      fillJobTemplate('a: __RUN_ID__\nb: agent-__AGENT_TYPE__\n', { ...VALUES, runId, agentType }),
+    ).toBe(`a: ${runId}\nb: agent-${agentType}\n`);
+    expect(`agent-${agentType}`).toHaveLength(63);
+  });
+
+  it('should not check a value whose placeholder the template does not have', function () {
+    const unused: TemplateValues = { runId: 'Bad Id', agentType: '', model: '', ticketId: 'x y' };
+
+    expect(fillJobTemplate('kind: Job\n', unused)).toBe('kind: Job\n');
+    // No default-model file, and a template that names no model: only the run id is looked at.
+    expect(fillJobTemplate('a: __RUN_ID__\n', { ...VALUES, model: '' })).toBe(
+      `a: ${VALUES.runId}\n`,
+    );
+  });
+
+  it('should say whose value is wrong, and never the value', function () {
+    let thrown: unknown;
+
+    try {
+      fillJobTemplate(ALL, { ...VALUES, model: 'secret value' });
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBeInstanceOf(TemplateValueError);
+    expect((thrown as TemplateValueError).value).toBe('model');
+    expect((thrown as TemplateValueError).message).not.toContain('secret value');
+  });
+
+  it('should paste a value that looks like a placeholder as it is', function () {
+    const text: string = 'm: "__MODEL__"\nt: "__TICKET_ID__"\n';
+
+    expect(fillJobTemplate(text, { ...VALUES, model: 'm__TICKET_ID__' })).toBe(
+      `m: "m__TICKET_ID__"\nt: "${VALUES.ticketId}"\n`,
+    );
+    expect(fillJobTemplate(text, { ...VALUES, model: 'm__X__' })).toBe(
+      `m: "m__X__"\nt: "${VALUES.ticketId}"\n`,
+    );
+  });
+
+  it('should fill two placeholders that touch', function () {
+    expect(fillJobTemplate('a: "__RUN_ID____MODEL__"', VALUES)).toBe(
+      `a: "${VALUES.runId}${VALUES.model}"`,
     );
   });
 

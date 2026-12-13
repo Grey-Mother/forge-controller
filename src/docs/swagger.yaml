@@ -293,14 +293,32 @@ components:
     CreateJobRequest:
       type: object
       additionalProperties: false
-      required: [name, image]
+      required: [name]
       properties:
         name:
           type: string
+          description: The Job's name, and the run id that fills the template's __RUN_ID__.
           example: fac-123-build-2
+        agentType:
+          type: string
+          description: >-
+            Fills the template's __AGENT_TYPE__. Needed when the template has that placeholder, as
+            the agent's does.
+          example: plan
+        model:
+          type: string
+          description: Fills the template's __MODEL__. Default, the template's default-model.
+          example: anthropic/claude-opus-5-5
+        ticketId:
+          type: string
+          description: Fills the template's __TICKET_ID__. Default, empty (a run without a ticket).
+          example: 9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07
         image:
           type: string
           pattern: '^\S+$'
+          description: >-
+            The image of the 'worker' container, which is added when the template has none. Leave
+            it out for a template that describes the whole pod, as the agent's does.
           example: busybox:1.37
         command:
           type: array

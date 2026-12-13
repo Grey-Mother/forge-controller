@@ -1,3 +1,4 @@
+import { AGENT_TYPE_RULE, isAgentType } from '../integrations/k8s/k8s.template';
 import { z } from 'zod';
 
 /**
@@ -34,11 +35,10 @@ const stationRequestedSchema = z.object({
   ticket_key: key,
   station: key,
   // Which agent runs the station (plan, code, review...). It names the agent's prompt and tools
-  // in the worker Job, so it follows the Job template's rule for __AGENT_TYPE__.
-  agent_type: z
-    .string()
-    .max(63)
-    .regex(/^[a-z][a-z0-9-]*$/, 'must be lower-case letters, digits and dashes'),
+  // in the worker Job, so it is checked with the Job template's own rule for __AGENT_TYPE__.
+  // Required: forge-api sends it with every request (its stationRequestedSchema), and the station
+  // cannot stand in for it, since the build station runs the code agent.
+  agent_type: z.string().refine(isAgentType, `must be ${AGENT_TYPE_RULE}`),
   attempt: z.number().int().nonnegative().max(1000),
   repositories: z.array(repository).min(1),
 });

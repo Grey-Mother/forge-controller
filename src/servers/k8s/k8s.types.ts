@@ -60,8 +60,20 @@ export const listQuerySchema = z.object({ labelSelector: z.string().min(1).optio
 
 export const createJobSchema = z
   .object({
+    // Also the run id that fills the template's __RUN_ID__, as in the agent's contract.
     name: dnsLabel,
-    image: z.string().regex(/^\S+$/, 'must be a non-empty image reference without spaces'),
+    // Optional: a template that describes the whole pod, as the agent's does, needs none. Given,
+    // it is the image of the 'worker' container, which is added when the template has none.
+    image: z
+      .string()
+      .regex(/^\S+$/, 'must be a non-empty image reference without spaces')
+      .optional(),
+    // The values for the template's other placeholders: __AGENT_TYPE__, __MODEL__ (default: the
+    // template's default-model) and __TICKET_ID__ (default: empty). Each is checked against its
+    // placeholder's rule when the template has that placeholder, and is not used otherwise.
+    agentType: z.string().optional(),
+    model: z.string().optional(),
+    ticketId: z.string().optional(),
     // Non-empty: an empty array would replace the template's command/args with nothing.
     command: z.array(z.string()).min(1).optional(),
     args: z.array(z.string()).min(1).optional(),

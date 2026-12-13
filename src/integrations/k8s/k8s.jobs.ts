@@ -148,8 +148,9 @@ export class JobsRepository {
       if (hasStatus(err, HttpStatusCodes.CONFLICT))
         throw new ConflictError(`Job '${job.metadata?.name}' already exists`);
 
-      // The run's own fields are validated before this (createJobSchema), so a rejected Job is
-      // the template's fault: a server error (500, logged), not the caller's 400.
+      // The run's own fields are validated before this (createJobSchema, and the template's
+      // rules for its placeholders), so a rejected Job is the template's fault: a server error
+      // (500, logged), not the caller's 400.
       if (isInputRejection(err))
         throw new Error(
           `Kubernetes rejected worker Job '${job.metadata?.name}'; check the worker Job template`,

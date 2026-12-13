@@ -10,12 +10,25 @@ export interface K8sRouterDeps {
   pods: PodsRepository;
   capacity: CapacityGate;
   jobTtlSeconds: number;
+  defaultModel: () => string;
 }
 
 // Debug routes: they bypass the admission loop, so app.ts mounts them only when enabled.
-export function k8sRouter({ jobs, pods, capacity, jobTtlSeconds }: K8sRouterDeps): Middleware {
+export function k8sRouter({
+  jobs,
+  pods,
+  capacity,
+  jobTtlSeconds,
+  defaultModel,
+}: K8sRouterDeps): Middleware {
   const router = new Router({ prefix: '/v1/k8s' });
-  const controller: K8sController = new K8sController(jobs, pods, capacity, jobTtlSeconds);
+  const controller: K8sController = new K8sController(
+    jobs,
+    pods,
+    capacity,
+    jobTtlSeconds,
+    defaultModel,
+  );
 
   router.get('/jobs', (ctx: Context) => controller.listJobs(ctx));
   router.get('/jobs/:name', (ctx: Context) => controller.getJob(ctx));

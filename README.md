@@ -22,10 +22,15 @@ Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). 
 - `GET /v1/k8s/jobs?labelSelector=` · `GET /v1/k8s/jobs/:name` · `GET /v1/k8s/jobs/:name/pods`
 - `GET /v1/k8s/running-count`: the capacity count (managed-by label, not Complete or Failed)
 - `POST /v1/k8s/jobs`: create a worker Job
-  (`{ name, image, command?, args?, env?, labels?, activeDeadlineSeconds? }`). Answers
+  (`{ name, agentType?, model?, ticketId?, image?, command?, args?, env?, labels?, activeDeadlineSeconds? }`).
+  The first four fill the [template's placeholders](#worker-job-template): `name` is also the run
+  id, `model` defaults to the template's `default-model` and `ticketId` to empty. With the agent's
+  template, `{ "name": "run-1", "agentType": "plan" }` is enough; `image` and the fields after it
+  are for a template with a `worker` container, like the local one. Answers
   `429` with `Retry-After` when `RUNNER_MAX_WORKERS` Jobs are already running. Label keys and
-  values, env names and the image are checked as Kubernetes would (`400`); if Kubernetes still
-  rejects the Job, the worker Job template is at fault and the answer is a logged `500`.
+  values, env names, the image and the values of the placeholders the template has are checked
+  first (`400`); if Kubernetes still rejects the Job, the worker Job template is at fault and the
+  answer is a logged `500`.
 - `GET /v1/k8s/capacity`: the capacity decision (`admitted`, `running`, `maxWorkers`, `blockedBy`)
 - `DELETE /v1/k8s/jobs/:name`: delete a Job and its pods
 - `GET /v1/k8s/pods?labelSelector=` · `GET /v1/k8s/pods/:name`
@@ -84,9 +89,17 @@ controller fills them from the `station.requested` message:
 | `__TICKET_ID__`  | The message's `ticket_id`: the ticket's id in forge-api, not its key.                                       |
 | `__MODEL__`      | The key `default-model` of the template's ConfigMap, a file next to the template. A message names no model. |
 
-Each value is checked against the contract's pattern before it is pasted in, so none can change
-the structure of the Job. A value that fails the check, or a placeholder the controller does not
-know, fails that Job's creation. A template without placeholders is used as it is.
+Each value the template uses is checked before it is pasted in, so none can change the structure
+of the Job. The check is the contract's pattern, narrowed to what Kubernetes accepts where the
+template puts the value: a run id and an agent type end with a letter or digit, an agent type has
+at most 57 characters (the ConfigMap name `agent-<type>` then fits in 63), and neither is a word
+or number that YAML reads as something other than text (`true`, `null`, `123`), since the template
+writes them without quotes. A value that fails the check fails that Job's creation. A value for a
+placeholder the template does not have is not checked, so a template without placeholders is used
+as it is, and a template without `__MODEL__` needs no `default-model`.
+
+A placeholder the controller does not know stops it at startup, and fails the Job's creation if
+the template is edited to have one later.
 
 The controller then sets the name, namespace, managed-by label and the TTL, and enforces the
 safety fields below, whatever the template says. The header of `local/worker-job-template.yaml`
@@ -169,7 +182,9 @@ processed. A group with a committed offset resumes from it.
 
 - The message is parsed with `src/runner/station.message.ts`: a JSON object with `run_id` and
   `ticket_id` (UUIDs), `ticket_key` and `station` (1 to 63 letters, digits, `.`, `_` or `-`,
-  starting with a letter or digit), `attempt` (an integer from 0 to 1000) and `repositories` (a non-empty array of `owner/repo`). Other fields are ignored. The ticket
+  starting with a letter or digit), `agent_type` (what the template's `__AGENT_TYPE__` takes, see
+  [Worker Job template](#worker-job-template); forge-api sends `plan`, `code` or `review`),
+  `attempt` (an integer from 0 to 1000) and `repositories` (a non-empty array of `owner/repo`). Other fields are ignored. The ticket
   check looks the ticket up by `ticket_id`; `ticket_key` is logged. Example:
 
   ```json
