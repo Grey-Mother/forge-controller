@@ -17,6 +17,8 @@ const request = {
 };
 
 describe('templateValuesFor', function () {
+  const REQUEST_TIMEOUT_MS: number = 10_000;
+
   it("should take the run, the ticket's id and the agent type from the request", function () {
     expect(templateValuesFor(request, 'claude-opus-5-5')).toEqual({
       runId: '01b4c53d-fcde-4937-b34e-a3cac43f9b52',
@@ -32,6 +34,7 @@ describe('templateValuesFor', function () {
       'grey-mother',
       'runner-controller',
       'forge',
+      REQUEST_TIMEOUT_MS,
       (values) => loadJobTemplate(AGENT_TEMPLATE, values),
     );
     const job = jobs.buildWorkerJob({

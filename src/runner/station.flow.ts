@@ -1,52 +1,44 @@
-import { TicketCheck } from './ticket-check';
+import { StationFlowDeps, StationJobLog, StationJobResult } from './runner.types';
+import { Ticket } from '../integrations/forge-api/forge-api.client';
+import { TicketRequest, TicketWaitOptions } from './ticket-check';
+import { StationRequested } from './station.message';
 import { StationFlow } from './station.consumer';
-import { waitingGauge } from './runner.metrics';
 import { logger } from '../helpers/logger';
-import { abortReason } from '../helpers/abort';
+import { WaitOptions } from './capacity';
 
-// Settles only when the signal fires, rejecting with its reason.
-function untilAborted(signal: AbortSignal): Promise<never> {
-  return new Promise<never>((_resolve, reject) => {
-    if (signal.aborted) {
-      reject(abortReason(signal));
+// NOTE: the run's fields, since a cut or sanitized Job name cannot be matched to a ticket.
+function jobLog(
+  { run_id: runId, ticket_id: ticketId, ticket_key: ticket, station, attempt }: StationRequested,
+  requestId: string,
+  { name: job, created }: StationJobResult,
+): StationJobLog {
+  const log: StationJobLog = { job, created, runId, ticketId, ticket, station, attempt, requestId };
 
-      return;
-    }
-
-    signal.addEventListener('abort', () => reject(abortReason(signal)), { once: true });
-  });
+  return log;
 }
 
-/**
- * The flow wired at boot so far: validation step 2 (GM-013). A missing or invalid ticket resolves,
- * so the message is committed with no Job.
- *
- * A found ticket would go on to the concurrency flow and Job creation (GM-015, GM-016), which do
- * not exist yet. Until they do, the message is held uncommitted, heartbeating, until shutdown or a
- * rebalance, and is redelivered afterwards. Nothing is dropped. While it waits it is counted on
- * forge_runner_waiting{blocked_by="job_creation"}.
- */
-export function createStationFlow(ticketCheck: Pick<TicketCheck, 'waitForTicket'>): StationFlow {
-  return async (
-    { run_id: runId, ticket_id: ticketId, ticket_key: ticket, station, attempt },
-    { requestId, signal },
-  ) => {
-    const found = await ticketCheck.waitForTicket({ ticketId, requestId }, { signal });
+// NOTE: resolving commits the offset: only once the run's Job exists, or the ticket is gone.
+export function createStationFlow({
+  ticketCheck,
+  capacity,
+  jobCreator,
+}: StationFlowDeps): StationFlow {
+  return async (message, { requestId, signal }) => {
+    const request: TicketRequest = { ticketId: message.ticket_id, requestId };
+    const ticketWait: TicketWaitOptions = { signal };
+    const capacityWait: WaitOptions = { signal };
+    const found: Ticket | undefined = await ticketCheck.waitForTicket(request, ticketWait);
 
-    // Missing ticket or invalid id: TicketCheck logged it; the message ends here.
+    // NOTE: TicketCheck logged the missing ticket or invalid id; commit with no Job.
     if (!found) return;
 
-    logger.warn(
-      { runId, ticketId, ticket, station, attempt, requestId },
-      'Ticket found, but Job creation is not built yet (GM-016); holding the message uncommitted',
-    );
+    await capacity.waitForCapacity(capacityWait);
+    // NOTE: an abort that lands as the gate admits must not start a worker no one will commit.
+    signal.throwIfAborted();
 
-    waitingGauge.inc({ blocked_by: 'job_creation' });
+    const result: StationJobResult = await jobCreator.createForStation(message);
+    const log: StationJobLog = jobLog(message, requestId, result);
 
-    try {
-      await untilAborted(signal);
-    } finally {
-      waitingGauge.dec({ blocked_by: 'job_creation' });
-    }
+    logger.info(log, 'Worker Job exists');
   };
 }

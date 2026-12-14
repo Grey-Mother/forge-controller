@@ -60,6 +60,8 @@ function mockBatchApi() {
 }
 
 describe('JobsRepository', function () {
+  const REQUEST_TIMEOUT_MS: number = 10_000;
+
   let api: ReturnType<typeof mockBatchApi>;
   let jobs: JobsRepository;
 
@@ -70,6 +72,7 @@ describe('JobsRepository', function () {
       NAMESPACE,
       MANAGED_BY,
       PREFIX,
+      REQUEST_TIMEOUT_MS,
       () => TEMPLATE,
     );
   });
@@ -151,6 +154,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         () => ({
           apiVersion: 'batch/v1',
           kind: 'Job',
@@ -192,6 +196,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         () => ({
           apiVersion: 'batch/v1',
           kind: 'Job',
@@ -223,6 +228,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         () => agentLike,
       );
       const podSpec = repository.buildWorkerJob({ name: 'a', ttlSecondsAfterFinished: 60 }).spec
@@ -249,6 +255,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         () => ({
           apiVersion: 'batch/v1',
           kind: 'Job',
@@ -268,6 +275,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         readTemplate,
       );
       const template = { runId: 'run-1', agentType: 'plan', model: 'm', ticketId: 't-1' };
@@ -285,6 +293,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         () => ({
           apiVersion: 'batch/v1',
           kind: 'Job',
@@ -303,6 +312,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         () => ({
           apiVersion: 'batch/v1',
           kind: 'Job',
@@ -342,6 +352,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         readTemplate,
       );
       const spec = { name: 'a', image: 'busybox', ttlSecondsAfterFinished: 60 };
@@ -357,6 +368,7 @@ describe('JobsRepository', function () {
         NAMESPACE,
         MANAGED_BY,
         PREFIX,
+        REQUEST_TIMEOUT_MS,
         () => {
           throw new Error('Cannot read the worker Job template');
         },
@@ -448,6 +460,39 @@ describe('JobsRepository', function () {
         namespace: NAMESPACE,
         labelSelector: `forge.example.com/managed-by=${MANAGED_BY}`,
       });
+    });
+  });
+
+  describe('request timeout', function () {
+    beforeEach(function () {
+      vi.useFakeTimers();
+    });
+
+    afterEach(function () {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      { method: 'create', call: (repo: JobsRepository): Promise<unknown> => repo.create(job('a')) },
+      { method: 'get', call: (repo: JobsRepository): Promise<unknown> => repo.get('a') },
+      {
+        method: 'countRunning',
+        call: (repo: JobsRepository): Promise<unknown> => repo.countRunning(),
+      },
+    ])('should reject $method when the API server never answers', async function ({ call }) {
+      const never: Promise<never> = new Promise<never>((): void => {});
+
+      api.createNamespacedJob.mockReturnValue(never);
+      api.readNamespacedJob.mockReturnValue(never);
+      api.listNamespacedJob.mockReturnValue(never);
+
+      const result: Promise<unknown> = call(jobs);
+      const rejected: Promise<void> = expect(result).rejects.toThrow(
+        `No answer within ${REQUEST_TIMEOUT_MS}ms`,
+      );
+
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      await rejected;
     });
   });
 });

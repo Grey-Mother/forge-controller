@@ -239,12 +239,14 @@ describe('K8sController', function () {
 
 // The real repository and the agent chart's template: what the route sends to Kubernetes.
 describe("K8sController with the agent chart's template", function () {
+  const REQUEST_TIMEOUT_MS: number = 10_000;
   const createNamespacedJob = vi.fn();
   const jobs = new JobsRepository(
     { createNamespacedJob, listNamespacedJob: () => ({ items: [] }) } as unknown as BatchV1Api,
     'grey-mother',
     'runner-controller',
     'forge',
+    REQUEST_TIMEOUT_MS,
     (values) => loadJobTemplate(join(__dirname, '../fixtures/agent-job-template.yaml'), values),
   );
   const controller = new K8sController(

@@ -1,4 +1,4 @@
-import { cleanEnv, str, num, bool, url, makeValidator } from 'envalid';
+import { cleanEnv, str, num, bool, url, makeValidator, BaseValidator } from 'envalid';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -32,6 +32,22 @@ const nonNegativeInt = makeValidator<number>((input: string): number => {
   const coerced = Number(input);
   if (!Number.isInteger(coerced) || coerced < 0)
     throw new Error(`Expected a non-negative integer, got "${input}"`);
+  return coerced;
+});
+
+function isPositive(value: number): boolean {
+  const positive: boolean = value > 0;
+
+  return positive;
+}
+
+// NOTE: Kubernetes rejects an activeDeadlineSeconds of 0, so it must be at least 1.
+const positiveInt: BaseValidator<number> = makeValidator<number>((input: string): number => {
+  const coerced: number = Number(input);
+
+  if (!Number.isInteger(coerced) || !isPositive(coerced))
+    throw new Error(`Expected a positive integer, got "${input}"`);
+
   return coerced;
 });
 
@@ -77,11 +93,12 @@ const env = cleanEnv(process.env, {
   K8S_LABEL_PREFIX: labelPrefix(),
   K8S_JOB_TTL_AFTER_FINISHED_SECONDS: nonNegativeInt(),
   K8S_JOB_TEMPLATE_PATH: str(),
+  K8S_REQUEST_TIMEOUT_MS: timerMs(),
   ENABLE_DEBUG_ROUTES: bool(),
   RUNNER_MAX_WORKERS: nonNegativeInt(), // 0 admits nothing (a pause)
   RUNNER_RETRY_INTERVAL_MS: timerMs(),
-  // Consume station.requested. Off until Job creation (GM-016): a found ticket is held, which
-  // stops consumption on the replica.
+  RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: positiveInt(),
+  // NOTE: off by default; turning the consumer on is a rollout decision.
   RUNNER_STATION_CONSUMER_ENABLED: bool(),
   FORGE_API_URL: url(),
   FORGE_API_TIMEOUT_MS: timerMs(),

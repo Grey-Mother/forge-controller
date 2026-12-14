@@ -6,13 +6,42 @@ import { PodsRepository } from './integrations/k8s/k8s.pods';
 import { loadJobTemplate, readDefaultModel } from './integrations/k8s/k8s.template';
 import { CapacityGate } from './runner/capacity';
 import { ForgeApiClient } from './integrations/forge-api/forge-api.client';
-import { TicketCheck } from './runner/ticket-check';
+import { TicketCheck, TicketCheckConfig } from './runner/ticket-check';
 import { createStationFlow } from './runner/station.flow';
-import { createStationConsumer } from './runner/station.consumer';
+import { createStationConsumer, StationFlow } from './runner/station.consumer';
+import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
+import { JobCreator } from './runner/job-creator';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
+
+function jobCreatorConfig(): JobCreatorConfig {
+  const config: JobCreatorConfig = {
+    ttlSecondsAfterFinished: env.K8S_JOB_TTL_AFTER_FINISHED_SECONDS,
+    activeDeadlineSeconds: env.RUNNER_JOB_ACTIVE_DEADLINE_SECONDS,
+    defaultModel: () => readDefaultModel(env.K8S_JOB_TEMPLATE_PATH),
+  };
+
+  return config;
+}
+
+// NOTE: the station flow's collaborators, built only when the consumer is on.
+function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
+  const forgeApi: ForgeApiClient = new ForgeApiClient({
+    baseUrl: env.FORGE_API_URL,
+    timeoutMs: env.FORGE_API_TIMEOUT_MS,
+  });
+
+  const retry: TicketCheckConfig = { retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS };
+  const ticketCheck: TicketCheck = new TicketCheck(forgeApi, retry);
+  const config: JobCreatorConfig = jobCreatorConfig();
+  const jobCreator: JobCreator = new JobCreator(jobs, config);
+  const deps: StationFlowDeps = { ticketCheck, capacity, jobCreator };
+  const flow: StationFlow = createStationFlow(deps);
+
+  return flow;
+}
 
 async function startServer(clients: Client[]): Promise<void> {
   // Fail fast on a missing or invalid template, or one with a placeholder nothing can fill;
@@ -29,8 +58,10 @@ async function startServer(clients: Client[]): Promise<void> {
     env.K8S_NAMESPACE,
     env.K8S_MANAGED_BY_LABEL,
     env.K8S_LABEL_PREFIX,
+    env.K8S_REQUEST_TIMEOUT_MS,
     (values) => loadJobTemplate(env.K8S_JOB_TEMPLATE_PATH, values),
   );
+
   const pods: PodsRepository = new PodsRepository(K8sClient.getCoreApi(), env.K8S_NAMESPACE);
 
   const capacity: CapacityGate = new CapacityGate(jobs, {
@@ -80,16 +111,10 @@ async function startServer(clients: Client[]): Promise<void> {
     return;
   }
 
-  const ticketCheck: TicketCheck = new TicketCheck(
-    new ForgeApiClient({
-      baseUrl: env.FORGE_API_URL,
-      timeoutMs: env.FORGE_API_TIMEOUT_MS,
-    }),
-    { retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS },
-  );
+  const flow: StationFlow = createFlow(jobs, capacity);
   const stationConsumer = createStationConsumer({
     topic: env.KAFKA_STATION_REQUESTED_TOPIC,
-    flow: createStationFlow(ticketCheck),
+    flow,
     heartbeatIntervalMs: env.KAFKA_IDLE_HEARTBEAT_INTERVAL,
     sessionTimeoutMs: env.KAFKA_SESSION_TIMEOUT,
   });

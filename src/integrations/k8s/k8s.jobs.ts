@@ -1,7 +1,15 @@
-import { BatchV1Api, V1Container, V1EnvVar, V1Job, V1PodSpec } from '@kubernetes/client-node';
+import {
+  V1Container,
+  BatchV1Api,
+  V1JobList,
+  V1PodSpec,
+  V1EnvVar,
+  V1Job,
+} from '@kubernetes/client-node';
 import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
 import { ConflictError } from '../../helpers/errors';
 import { hasStatus, isInputRejection } from './k8s.errors';
+import { withTimeout } from '../../helpers/timeout';
 import { TemplateValues } from './k8s.template';
 import HttpStatusCodes from 'http-status-codes';
 
@@ -29,6 +37,8 @@ export class JobsRepository {
     private readonly namespace: string,
     private readonly managedBy: string,
     labelPrefix: string,
+    // NOTE: bounds create, get and list, which the Kafka path waits on.
+    private readonly requestTimeoutMs: number,
     // Called for every Job, so a ConfigMap edit applies to the next run. Must return a batch/v1
     // Job with spec.template.spec (loadJobTemplate checks it) and throw when it cannot. Given a
     // run's values, it returns the template with its placeholders filled in.
@@ -149,7 +159,14 @@ export class JobsRepository {
   // The Job name comes from the run, so creating the same run twice is a 409, not a second worker.
   async create(job: V1Job): Promise<V1Job> {
     try {
-      return await this.batchApi.createNamespacedJob({ namespace: this.namespace, body: job });
+      const request: Promise<V1Job> = this.batchApi.createNamespacedJob({
+        namespace: this.namespace,
+        body: job,
+      });
+
+      const created: V1Job = await withTimeout(request, this.requestTimeoutMs);
+
+      return created;
     } catch (err) {
       if (hasStatus(err, HttpStatusCodes.CONFLICT))
         throw new ConflictError(`Job '${job.metadata?.name}' already exists`);
@@ -169,7 +186,14 @@ export class JobsRepository {
 
   async get(name: string): Promise<V1Job | undefined> {
     try {
-      return await this.batchApi.readNamespacedJob({ name, namespace: this.namespace });
+      const request: Promise<V1Job> = this.batchApi.readNamespacedJob({
+        name,
+        namespace: this.namespace,
+      });
+
+      const found: V1Job = await withTimeout(request, this.requestTimeoutMs);
+
+      return found;
     } catch (err) {
       if (hasStatus(err, HttpStatusCodes.NOT_FOUND)) return undefined;
 
@@ -178,10 +202,12 @@ export class JobsRepository {
   }
 
   async list(labelSelector?: string): Promise<V1Job[]> {
-    const { items } = await this.batchApi.listNamespacedJob({
+    const request: Promise<V1JobList> = this.batchApi.listNamespacedJob({
       namespace: this.namespace,
       ...(labelSelector && { labelSelector }),
     });
+
+    const { items }: V1JobList = await withTimeout(request, this.requestTimeoutMs);
 
     return items;
   }

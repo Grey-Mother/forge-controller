@@ -207,9 +207,11 @@ setv K8S_LABEL_PREFIX=forge # Prefix of the worker Job label keys (<prefix>/mana
 setv K8S_MANAGED_BY_LABEL=runner-controller # Value of the <prefix>/managed-by label on worker Jobs
 setv K8S_JOB_TTL_AFTER_FINISHED_SECONDS=3600 # Kubernetes deletes a finished Job (and its pod) after this
 setv K8S_JOB_TEMPLATE_PATH=/etc/forge/job-template/job.yaml # Worker Job template, mounted from the forge-worker-job-template ConfigMap
+setv K8S_REQUEST_TIMEOUT_MS=10000 # Kubernetes API timeout for creating, reading and listing worker Jobs; a timeout is an ordinary error and is retried
 setv RUNNER_MAX_WORKERS=10 # runner.concurrency.max_workers: a Job is created only while fewer worker Jobs run
 setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep between capacity checks when full, and between ticket checks when forge-api does not answer
-setv RUNNER_STATION_CONSUMER_ENABLED=false # Consume station.requested; off until Job creation (GM-016), since a found ticket is held and stops consumption
+setv RUNNER_JOB_ACTIVE_DEADLINE_SECONDS=3600 # activeDeadlineSeconds on worker Jobs: a pod that never starts fails after this instead of holding a worker slot
+setv RUNNER_STATION_CONSUMER_ENABLED=false # Consume station.requested: check the ticket, wait for capacity, create the worker Job, commit
 setv FORGE_API_URL=http://greymother-api # forge-api (greymother-api) base URL; the ticket check calls GET /v1/tickets/{id}
 setv FORGE_API_TIMEOUT_MS=5000 # forge-api request timeout; a timeout counts as no answer and is retried
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
