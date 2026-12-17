@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 /**
  * A `station.requested` message: run `station` for the ticket `ticket_id` (`ticket_key`, e.g. `GM-42`), across
- * `repositories` (`owner/repo`). `run_id` names this run; `attempt` tells retries of the same
+ * `repositories` (`owner/repo`, none before the ticket is planned). `run_id` names this run; `attempt` tells retries of the same
  * station apart; `agent_type` says which agent does the work. Field names match the wire. Extra fields are ignored, so producers can add some
  * without breaking the runner.
  */
@@ -40,7 +40,8 @@ const stationRequestedSchema = z.object({
   // cannot stand in for it, since the build station runs the code agent.
   agent_type: z.string().refine(isAgentType, `must be ${AGENT_TYPE_RULE}`),
   attempt: z.number().int().nonnegative().max(1000),
-  repositories: z.array(repository).min(1),
+  // Empty on a plan run of a ticket without any: its plan is what names them.
+  repositories: z.array(repository),
 });
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
