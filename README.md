@@ -219,7 +219,7 @@ processed. A group with a committed offset resumes from it.
   `ticket_id` (UUIDs), `ticket_key` and `station` (1 to 63 letters, digits, `.`, `_` or `-`,
   starting with a letter or digit), `agent_type` (what the template's `__AGENT_TYPE__` takes, see
   [Worker Job template](#worker-job-template); forge-api sends `plan`, `code` or `review`),
-  `attempt` (an integer from 0 to 1000) and `repositories` (a non-empty array of `owner/repo`). Other fields are ignored. The ticket
+  `attempt` (an integer from 0 to 1000) and `repositories` (an array of `owner/repo`, empty until the ticket is planned). Other fields are ignored. The ticket
   check looks the ticket up by `ticket_id`; `ticket_key` is logged. Example:
 
   ```json
