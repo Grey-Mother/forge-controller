@@ -19,12 +19,22 @@ export class BudgetCheck {
       signal.throwIfAborted();
 
       // NOTE: the client logged a ForgeApiError already; anything else is unexpected.
-      if (!(err instanceof ForgeApiError))
-        logger.error({ ...request, err }, 'Budget lookup failed unexpectedly');
-
-      logger.info(request, 'forge-api gave no budget answer; waiting');
+      if (err instanceof ForgeApiError) {
+        logger.info(request, 'forge-api gave no budget answer; waiting');
+      } else {
+        logger.error({ ...request, err }, 'Budget lookup failed unexpectedly; waiting');
+      }
 
       return false;
     }
   }
+}
+
+export function budgetCheckFor(
+  enabled: boolean,
+  forgeApi: Pick<ForgeApiClient, 'getBudget'>,
+): BudgetCheck | undefined {
+  const budgetCheck: BudgetCheck | undefined = enabled ? new BudgetCheck(forgeApi) : undefined;
+
+  return budgetCheck;
 }

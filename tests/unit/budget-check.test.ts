@@ -1,7 +1,7 @@
 import { ForgeApiError } from '../../src/integrations/forge-api/forge-api.client';
+import { BudgetCheck, budgetCheckFor } from '../../src/runner/budget-check';
 import { Budget } from '../../src/integrations/forge-api/forge-api.types';
 import { TicketRequest } from '../../src/runner/ticket-check';
-import { BudgetCheck } from '../../src/runner/budget-check';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 
@@ -15,7 +15,7 @@ vi.mock('../../src/helpers/logger', () => ({ logger }));
 describe('BudgetCheck.isAllowed', function () {
   const NOT_ALLOWED_LOG: string = 'No budget left; waiting';
   const NO_ANSWER_LOG: string = 'forge-api gave no budget answer; waiting';
-  const UNEXPECTED_LOG: string = 'Budget lookup failed unexpectedly';
+  const UNEXPECTED_LOG: string = 'Budget lookup failed unexpectedly; waiting';
 
   let request: TicketRequest;
   let controller: AbortController;
@@ -57,7 +57,7 @@ describe('BudgetCheck.isAllowed', function () {
     expect(logger.info).toHaveBeenCalledExactlyOnceWith(request, NO_ANSWER_LOG);
   });
 
-  it('should resolve false on an unexpected error, and log it', async function () {
+  it('should resolve false on an unexpected error, and log it once', async function () {
     const error: TypeError = new TypeError('boom');
 
     getBudget.mockRejectedValue(error);
@@ -67,7 +67,8 @@ describe('BudgetCheck.isAllowed', function () {
       { ...request, err: error },
       UNEXPECTED_LOG,
     );
-    expect(logger.info).toHaveBeenCalledExactlyOnceWith(request, NO_ANSWER_LOG);
+
+    expect(logger.info).not.toHaveBeenCalled();
   });
 
   it('should reject with the abort reason when aborted during the lookup', async function () {
@@ -82,5 +83,25 @@ describe('BudgetCheck.isAllowed', function () {
     await expect(check.isAllowed(request, controller.signal)).rejects.toBe(reason);
     expect(logger.info).not.toHaveBeenCalled();
     expect(logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('budgetCheckFor', function () {
+  let getBudget: Mock<(requestId: string, signal?: AbortSignal) => Promise<Budget>>;
+
+  beforeEach(function () {
+    getBudget = vi.fn();
+  });
+
+  it('should give no BudgetCheck when the flag is off', function () {
+    const check: BudgetCheck | undefined = budgetCheckFor(false, { getBudget });
+
+    expect(check).toBeUndefined();
+  });
+
+  it('should give a BudgetCheck over the client when the flag is on', function () {
+    const check: BudgetCheck | undefined = budgetCheckFor(true, { getBudget });
+
+    expect(check).toBeInstanceOf(BudgetCheck);
   });
 });
