@@ -298,7 +298,8 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
 | `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
 | `RUNNER_STATION_CONSUMER_ENABLED`    | bool   | `false`                            | Consume `station.requested`; see [Station consumer](#station-consumer).                   |
-| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full or forge-api is down. |
+| `RUNNER_BUDGET_CHECK_ENABLED`        | bool   | `false`                            | Ask forge-api's budget after the ticket check; see [Budget check](#budget-check).         |
+| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: the sleep while full, out of budget or no answer.    |
 | `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS` | int    | `3600`                             | `activeDeadlineSeconds` on worker Jobs (at least 1); a pod that never starts fails then.  |
 | `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; in the cluster, the chart's required `forgeApi.url`. |
 | `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                |

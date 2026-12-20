@@ -100,6 +100,8 @@ const env = cleanEnv(process.env, {
   RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: positiveInt(),
   // NOTE: off by default; turning the consumer on is a rollout decision.
   RUNNER_STATION_CONSUMER_ENABLED: bool(),
+  // NOTE: off until forge-api serves GET /v1/budget (GM-035); then the flow waits while it says no.
+  RUNNER_BUDGET_CHECK_ENABLED: bool(),
   FORGE_API_URL: url(),
   FORGE_API_TIMEOUT_MS: timerMs(),
 });

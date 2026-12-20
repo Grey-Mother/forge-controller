@@ -31,6 +31,7 @@ const valid: Record<string, string> = {
   RUNNER_RETRY_INTERVAL_MS: '15000',
   RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: '3600',
   RUNNER_STATION_CONSUMER_ENABLED: 'false',
+  RUNNER_BUDGET_CHECK_ENABLED: 'false',
   FORGE_API_URL: 'http://greymother-api',
   FORGE_API_TIMEOUT_MS: '5000',
 };
@@ -115,6 +116,26 @@ describe('env: forge-api settings', function () {
       { label: 'longer than a timer can wait', value: '2147483648' },
     ])('should fail fast when it is $label', async function ({ value }) {
       await expect(loadEnv({ K8S_REQUEST_TIMEOUT_MS: value })).rejects.toThrow('process.exit(1)');
+    });
+  });
+
+  describe('RUNNER_BUDGET_CHECK_ENABLED', function () {
+    it.each([
+      { value: 'true', expected: true },
+      { value: 'false', expected: false },
+    ])('should accept $value', async function ({ value, expected }) {
+      await expect(loadEnv({ RUNNER_BUDGET_CHECK_ENABLED: value })).resolves.toMatchObject({
+        RUNNER_BUDGET_CHECK_ENABLED: expected,
+      });
+    });
+
+    it.each([
+      { label: 'missing', value: undefined },
+      { label: 'not a boolean', value: 'maybe' },
+    ])('should fail fast when it is $label', async function ({ value }) {
+      await expect(loadEnv({ RUNNER_BUDGET_CHECK_ENABLED: value })).rejects.toThrow(
+        'process.exit(1)',
+      );
     });
   });
 

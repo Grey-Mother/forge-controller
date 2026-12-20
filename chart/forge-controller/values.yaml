@@ -56,7 +56,8 @@ runner:
   # A Job is created only while fewer than this many of the controller's Jobs run. 0 creates
   # none (a pause).
   maxWorkers: 10
-  # How long a request waits before the controller counts the running Jobs again.
+  # How long a request waits before the controller counts the running Jobs again, or checks the
+  # ticket and the budget again after the budget check said no.
   retryIntervalMs: 15000
   # activeDeadlineSeconds on every worker Job: a pod that never starts (bad image, missing
   # Secret) fails after this instead of holding a worker slot.
@@ -64,6 +65,9 @@ runner:
   # Consume forge.station.requested: each request whose ticket exists gets a worker Job once
   # there is room under maxWorkers.
   stationConsumerEnabled: false
+  # After the ticket check, ask forge-api's GET /v1/budget, and wait while it does not allow more
+  # runs. Keep it false until forge-api serves that endpoint (GM-035).
+  budgetCheckEnabled: false
 
 # The Jobs the controller creates. They run in the release's namespace.
 jobs:
