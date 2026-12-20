@@ -5,6 +5,11 @@ export const Headers = {
   CONTENT_TYPE: 'Content-Type',
 };
 
+export const ForgeApi = {
+  // NOTE: GM-035's budget route; it takes X-Request-Id only, no X-User-Id.
+  BUDGET_PATH: '/v1/budget',
+} as const;
+
 export const Common = {
   CUSTOM_METRICS: {
     PROCESSED_EVENTS_TOTAL_COUNTER: 'processed_events_total',

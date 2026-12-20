@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
-import { Lookup, NoAnswer } from './forge-api.types';
-import { Headers } from '../../helpers/constants';
+import { Budget, FailureLevel, Lookup, NoAnswer } from './forge-api.types';
+import { ForgeApi, Headers } from '../../helpers/constants';
+import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
 
 /**
@@ -11,6 +12,8 @@ import { logger } from '../../helpers/logger';
  *   `Ticket '<id>' does not exist`; a malformed id is a 400 from the request validator.
  * - The route needs no auth, so no `Authorization` header is sent. It does need `X-User-Id`;
  *   the controller is no user, so it sends the wildcard `*`.
+ * - `GET /v1/budget` (`getBudget`, GM-035) reads the month's budget. It takes `X-Request-Id` only,
+ *   no `X-User-Id` and no auth; `allowed` says whether more runs may start.
  */
 
 /** forge-api's `Ticket`: the fields the controller reads. The body carries more; they are kept. */
@@ -32,7 +35,7 @@ export class InvalidTicketIdError extends Error {
   }
 }
 
-/** forge-api gave no usable answer: no answer at all, or one that is neither the ticket nor its 404. */
+/** forge-api gave no usable answer: no answer at all, or one that is not what was asked for. */
 export class ForgeApiError extends Error {
   override readonly name = 'ForgeApiError';
 
@@ -109,6 +112,35 @@ export class ForgeApiClient {
     throw new ForgeApiError('forge-api ticket lookup failed', { status, description });
   }
 
+  // NOTE: anything but a 2xx with a boolean `allowed` is no usable answer, so it is thrown.
+  async getBudget(requestId: string, signal?: AbortSignal): Promise<Budget> {
+    const log: object = { requestId };
+    const headers: Record<string, string> = { [Headers.X_REQUEST_ID]: requestId };
+    const response: AxiosResponse = await this.send(
+      ForgeApi.BUDGET_PATH,
+      headers,
+      'budget',
+      log,
+      signal,
+    );
+
+    const { status, data } = response;
+
+    if (isSuccess(status) && isBudget(data)) {
+      const budget: Budget = { allowed: data.allowed };
+
+      return budget;
+    }
+
+    const description: string | undefined = errorDescription(data);
+    // NOTE: a 4xx or an unexpected 2xx will not fix itself, so it is louder than a 5xx.
+    const level: FailureLevel = isServerError(status) ? 'warn' : 'error';
+
+    logger[level]({ ...log, status, description }, 'forge-api budget lookup failed');
+
+    throw new ForgeApiError('forge-api budget lookup failed', { status, description });
+  }
+
   // NOTE: no answer (timeout, connection refused, DNS) is logged and thrown as a ForgeApiError.
   private async send(
     path: string,
@@ -162,4 +194,35 @@ function errorDescription(body: unknown): string | undefined {
   const { description } = body as { description?: unknown };
 
   return typeof description === 'string' ? description : undefined;
+}
+
+function isSuccess(status: number): boolean {
+  const success: boolean = status >= StatusCodes.OK && status < StatusCodes.MULTIPLE_CHOICES;
+
+  return success;
+}
+
+function isServerError(status: number): boolean {
+  const serverError: boolean = status >= StatusCodes.INTERNAL_SERVER_ERROR;
+
+  return serverError;
+}
+
+function isBoolean(value: unknown): value is boolean {
+  const boolean: boolean = typeof value === 'boolean';
+
+  return boolean;
+}
+
+// NOTE: forge-api's Budget body: an object whose `allowed` is a boolean.
+function isBudget(body: unknown): body is Budget {
+  const budget: boolean = isObject(body) && 'allowed' in body && isBoolean(body.allowed);
+
+  return budget;
+}
+
+function isObject(value: unknown): value is object {
+  const object: boolean = typeof value === 'object' && value !== null;
+
+  return object;
 }
