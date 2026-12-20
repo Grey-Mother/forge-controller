@@ -124,7 +124,7 @@ export class ForgeApiClient {
       signal,
     );
 
-    const { status, data } = response;
+    const { status, data }: AxiosResponse<unknown> = response;
 
     if (isSuccess(status) && isBudget(data)) {
       const budget: Budget = { allowed: data.allowed };
