@@ -226,6 +226,9 @@ describe('createStationFlow', function () {
   describe('with the budget check', function () {
     const NOT_ALLOWED: Budget = { allowed: false };
     const ALLOWED: Budget = { allowed: true };
+    const NO_ANSWER: ForgeApiError = new ForgeApiError(
+      'forge-api did not answer the budget lookup',
+    );
 
     let getBudget: Mock<(requestId: string, signal?: AbortSignal) => Promise<Budget>>;
 
@@ -237,9 +240,10 @@ describe('createStationFlow', function () {
         sleep,
       );
 
+      const budgetCheck: BudgetCheck = new BudgetCheck({ getBudget });
       const budgeted: StationFlow = createStationFlow({
         ticketCheck: { waitForTicket },
-        budgetCheck: new BudgetCheck({ getBudget }),
+        budgetCheck,
         capacity,
         jobCreator: { createForStation },
         retryIntervalMs: RETRY_INTERVAL_MS,
@@ -265,11 +269,12 @@ describe('createStationFlow', function () {
     });
 
     it.each([
-      { label: 'does not allow', answer: (): Promise<Budget> => Promise.resolve(NOT_ALLOWED) },
+      { label: 'does not allow', answer: async (): Promise<Budget> => NOT_ALLOWED },
       {
         label: 'gives no answer',
-        answer: (): Promise<Budget> =>
-          Promise.reject(new ForgeApiError('forge-api did not answer the budget lookup')),
+        answer: async (): Promise<Budget> => {
+          throw NO_ANSWER;
+        },
       },
     ])(
       'should sleep retry_interval and check the ticket again when the budget $label',
@@ -329,7 +334,10 @@ describe('createStationFlow', function () {
         const before: number = await waiting('budget');
 
         getBudget.mockResolvedValue(NOT_ALLOWED);
-        sleep.mockImplementation(async (): Promise<void> => abortDuring(reason));
+        sleep.mockImplementation(async (): Promise<void> => {
+          await abortDuring(reason);
+        });
+
         // NOTE: as TicketCheck does, the ticket check throws once the signal has fired.
         waitForTicket.mockImplementation(async (): Promise<Ticket> => {
           controller.signal.throwIfAborted();
@@ -344,7 +352,10 @@ describe('createStationFlow', function () {
         expect(getBudget).toHaveBeenCalledTimes(1);
         expect(countRunning).not.toHaveBeenCalled();
         expect(createForStation).not.toHaveBeenCalled();
-        expect(await waiting('budget')).toBe(before);
+
+        const after: number = await waiting('budget');
+
+        expect(after).toBe(before);
       },
     );
 
@@ -354,11 +365,15 @@ describe('createStationFlow', function () {
 
       getBudget.mockResolvedValueOnce(NOT_ALLOWED).mockResolvedValueOnce(NOT_ALLOWED);
       sleep.mockImplementation(async (): Promise<void> => {
-        during.push(await waiting('budget'));
+        const sleeping: number = await waiting('budget');
+
+        during.push(sleeping);
       });
 
       waitForTicket.mockImplementation(async (): Promise<Ticket> => {
-        during.push(await waiting('budget'));
+        const checking: number = await waiting('budget');
+
+        during.push(checking);
 
         return ticket;
       });
@@ -367,7 +382,10 @@ describe('createStationFlow', function () {
 
       await expect(result).resolves.toBeUndefined();
       expect(during).toEqual([before, before + 1, before, before + 1, before]);
-      expect(await waiting('budget')).toBe(before);
+
+      const after: number = await waiting('budget');
+
+      expect(after).toBe(before);
     });
 
     it('should skip the budget check when it is off, as before', async function () {

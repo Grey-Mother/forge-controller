@@ -33,7 +33,9 @@ describe('BudgetCheck.isAllowed', function () {
   it('should resolve true when forge-api allows, without a log', async function () {
     getBudget.mockResolvedValue({ allowed: true });
 
-    await expect(check.isAllowed(request, controller.signal)).resolves.toBe(true);
+    const result: Promise<boolean> = check.isAllowed(request, controller.signal);
+
+    await expect(result).resolves.toBe(true);
     expect(getBudget).toHaveBeenCalledExactlyOnceWith(request.requestId, controller.signal);
     expect(logger.info).not.toHaveBeenCalled();
   });
@@ -41,7 +43,9 @@ describe('BudgetCheck.isAllowed', function () {
   it('should resolve false when forge-api does not allow, and log it', async function () {
     getBudget.mockResolvedValue({ allowed: false });
 
-    await expect(check.isAllowed(request, controller.signal)).resolves.toBe(false);
+    const result: Promise<boolean> = check.isAllowed(request, controller.signal);
+
+    await expect(result).resolves.toBe(false);
     expect(logger.info).toHaveBeenCalledExactlyOnceWith(request, NOT_ALLOWED_LOG);
   });
 
@@ -52,7 +56,9 @@ describe('BudgetCheck.isAllowed', function () {
 
     getBudget.mockRejectedValue(error);
 
-    await expect(check.isAllowed(request, controller.signal)).resolves.toBe(false);
+    const result: Promise<boolean> = check.isAllowed(request, controller.signal);
+
+    await expect(result).resolves.toBe(false);
     expect(logger.error).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledExactlyOnceWith(request, NO_ANSWER_LOG);
   });
@@ -62,7 +68,9 @@ describe('BudgetCheck.isAllowed', function () {
 
     getBudget.mockRejectedValue(error);
 
-    await expect(check.isAllowed(request, controller.signal)).resolves.toBe(false);
+    const result: Promise<boolean> = check.isAllowed(request, controller.signal);
+
+    await expect(result).resolves.toBe(false);
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
       { ...request, err: error },
       UNEXPECTED_LOG,
@@ -80,7 +88,9 @@ describe('BudgetCheck.isAllowed', function () {
       throw reason;
     });
 
-    await expect(check.isAllowed(request, controller.signal)).rejects.toBe(reason);
+    const result: Promise<boolean> = check.isAllowed(request, controller.signal);
+
+    await expect(result).rejects.toBe(reason);
     expect(logger.info).not.toHaveBeenCalled();
     expect(logger.error).not.toHaveBeenCalled();
   });

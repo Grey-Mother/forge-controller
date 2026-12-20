@@ -393,8 +393,9 @@ describe('ForgeApiClient.getBudget', function () {
   it('should keep the message of an error that is not from axios', async function () {
     // NOTE: the spy must exist before the client, since axios binds its methods at create time.
     const get: MockInstance = vi.spyOn(Axios.prototype, 'get');
+    const error: Error = new Error('boom');
 
-    get.mockRejectedValueOnce(new Error('boom'));
+    get.mockRejectedValueOnce(error);
 
     try {
       await expect(client().getBudget(requestId)).rejects.toMatchObject({
