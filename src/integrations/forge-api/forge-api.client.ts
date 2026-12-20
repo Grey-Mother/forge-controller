@@ -41,12 +41,7 @@ export class ForgeApiError extends Error {
 
   constructor(
     message: string,
-    readonly details: {
-      status?: number;
-      code?: string;
-      description?: string;
-      message?: string;
-    } = {},
+    readonly details: { status?: number; code?: string; description?: string } = {},
   ) {
     super(message);
   }
@@ -165,7 +160,7 @@ export class ForgeApiClient {
 
       logger.warn({ ...log, code, message }, `forge-api did not answer the ${lookup} lookup`);
 
-      throw new ForgeApiError(`forge-api did not answer the ${lookup} lookup`, { code, message });
+      throw new ForgeApiError(`forge-api did not answer the ${lookup} lookup`, { code });
     }
   }
 }

@@ -396,18 +396,19 @@ describe('ForgeApiClient.getBudget', function () {
 
     get.mockRejectedValueOnce(new Error('boom'));
 
-    await expect(client().getBudget(requestId)).rejects.toMatchObject({
-      name: 'ForgeApiError',
-      message: NO_ANSWER,
-      details: { message: 'boom' },
-    });
+    try {
+      await expect(client().getBudget(requestId)).rejects.toMatchObject({
+        name: 'ForgeApiError',
+        message: NO_ANSWER,
+      });
 
-    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
-      { requestId, code: undefined, message: 'boom' },
-      NO_ANSWER,
-    );
-
-    get.mockRestore();
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        { requestId, code: undefined, message: 'boom' },
+        NO_ANSWER,
+      );
+    } finally {
+      get.mockRestore();
+    }
   });
 
   it('should reject with the abort reason when the caller cancels a lookup in flight', async function () {
