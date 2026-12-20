@@ -4,8 +4,8 @@ import {
   InvalidTicketIdError,
 } from '../../src/integrations/forge-api/forge-api.client';
 import http, { IncomingMessage, Server, ServerResponse } from 'http';
-import { AddressInfo } from 'net';
 import { randomUUID } from 'crypto';
+import { AddressInfo } from 'net';
 import { vi } from 'vitest';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
@@ -374,16 +374,10 @@ describe('ForgeApiClient.getBudget', function () {
   });
 
   it('should reject a refused connection with a ForgeApiError', async function () {
-    const closed: Server = http.createServer();
+    // NOTE: nothing listens on port 1, so the connection is refused.
+    const refused: ForgeApiClient = client({ baseUrl: 'http://127.0.0.1:1' });
 
-    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
-    const { port } = closed.address() as AddressInfo;
-
-    await new Promise((resolve) => closed.close(resolve));
-
-    await expect(
-      client({ baseUrl: `http://127.0.0.1:${port}` }).getBudget(requestId),
-    ).rejects.toMatchObject({
+    await expect(refused.getBudget(requestId)).rejects.toMatchObject({
       name: 'ForgeApiError',
       message: NO_ANSWER,
       details: { code: 'ECONNREFUSED' },

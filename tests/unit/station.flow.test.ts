@@ -305,22 +305,39 @@ describe('createStationFlow', function () {
       expect(createForStation).not.toHaveBeenCalled();
     });
 
-    it('should reject with the abort reason and create nothing when the signal fires during the budget sleep', async function () {
-      const reason: Error = new Error('rebalance');
+    it.each([
+      {
+        label: 'rejects, as the production sleep does',
+        abortDuring: async (reason: Error): Promise<void> => {
+          controller.abort(reason);
 
-      getBudget.mockResolvedValue(NOT_ALLOWED);
-      sleep.mockImplementation(async (): Promise<void> => {
-        controller.abort(reason);
-      });
+          throw reason;
+        },
+      },
+      {
+        label: 'resolves as the signal fires',
+        abortDuring: async (reason: Error): Promise<void> => {
+          controller.abort(reason);
+        },
+      },
+    ])(
+      'should reject with the abort reason and create nothing when the budget sleep $label',
+      async function ({ abortDuring }) {
+        const reason: Error = new Error('rebalance');
+        const before: number = await waiting('budget');
 
-      const result: Promise<void> = flow(message, ctx);
+        getBudget.mockResolvedValue(NOT_ALLOWED);
+        sleep.mockImplementation(async (): Promise<void> => abortDuring(reason));
 
-      await expect(result).rejects.toBe(reason);
-      expect(waitForTicket).toHaveBeenCalledTimes(1);
-      expect(countRunning).not.toHaveBeenCalled();
-      expect(createForStation).not.toHaveBeenCalled();
-      expect(await waiting('budget')).toBe(0);
-    });
+        const result: Promise<void> = flow(message, ctx);
+
+        await expect(result).rejects.toBe(reason);
+        expect(waitForTicket).toHaveBeenCalledTimes(1);
+        expect(countRunning).not.toHaveBeenCalled();
+        expect(createForStation).not.toHaveBeenCalled();
+        expect(await waiting('budget')).toBe(before);
+      },
+    );
 
     it('should count the request as waiting on the budget only while it sleeps', async function () {
       const before: number = await waiting('budget');
