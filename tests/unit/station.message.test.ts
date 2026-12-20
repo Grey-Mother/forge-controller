@@ -23,6 +23,12 @@ describe('parseStationRequested', function () {
     });
   });
 
+  it('should accept a message without repositories, as before its ticket is planned', function () {
+    const message = { ...valid, station: 'plan', agent_type: 'plan', repositories: [] };
+
+    expect(parseStationRequested(encode(message))).toEqual({ success: true, data: message });
+  });
+
   it('should accept ids forge-api accepts that are not RFC version/variant UUIDs', function () {
     const ids = {
       run_id: '00000000-0000-0000-0000-000000000000',
@@ -115,7 +121,6 @@ describe('parseStationRequested', function () {
     ['a station with a slash', { ...valid, station: 'build/../x' }],
     ['a station starting with "-"', { ...valid, station: '-build' }],
     ['missing repositories', without('repositories')],
-    ['empty repositories', { ...valid, repositories: [] }],
     ['a repository that is not owner/repo', { ...valid, repositories: ['forge'] }],
     ['a non-string repository', { ...valid, repositories: [42] }],
     ['a ".." repository', { ...valid, repositories: ['../..'] }],
