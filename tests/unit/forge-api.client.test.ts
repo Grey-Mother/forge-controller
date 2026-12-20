@@ -4,9 +4,10 @@ import {
   InvalidTicketIdError,
 } from '../../src/integrations/forge-api/forge-api.client';
 import http, { IncomingMessage, Server, ServerResponse } from 'http';
+import { MockInstance, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import { AddressInfo } from 'net';
-import { vi } from 'vitest';
+import { Axios } from 'axios';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 const { logger } = vi.hoisted(() => ({
@@ -387,6 +388,26 @@ describe('ForgeApiClient.getBudget', function () {
       expect.objectContaining({ requestId, code: 'ECONNREFUSED' }),
       NO_ANSWER,
     );
+  });
+
+  it('should keep the message of an error that is not from axios', async function () {
+    // NOTE: the spy must exist before the client, since axios binds its methods at create time.
+    const get: MockInstance = vi.spyOn(Axios.prototype, 'get');
+
+    get.mockRejectedValueOnce(new Error('boom'));
+
+    await expect(client().getBudget(requestId)).rejects.toMatchObject({
+      name: 'ForgeApiError',
+      message: NO_ANSWER,
+      details: { message: 'boom' },
+    });
+
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      { requestId, code: undefined, message: 'boom' },
+      NO_ANSWER,
+    );
+
+    get.mockRestore();
   });
 
   it('should reject with the abort reason when the caller cancels a lookup in flight', async function () {

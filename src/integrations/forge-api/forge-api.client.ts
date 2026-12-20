@@ -1,5 +1,5 @@
-import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { Budget, FailureLevel, Lookup, NoAnswer } from './forge-api.types';
+import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { ForgeApi, Headers } from '../../helpers/constants';
 import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
@@ -41,7 +41,12 @@ export class ForgeApiError extends Error {
 
   constructor(
     message: string,
-    readonly details: { status?: number; code?: string; description?: string } = {},
+    readonly details: {
+      status?: number;
+      code?: string;
+      description?: string;
+      message?: string;
+    } = {},
   ) {
     super(message);
   }
@@ -96,23 +101,20 @@ export class ForgeApiClient {
     const response: AxiosResponse = await this.send(path, headers, 'ticket', log, signal);
     const { status, data } = response;
 
-    if (status >= 200 && status < 300 && ticketId(data)?.toLowerCase() === id.toLowerCase())
+    if (isSuccess(status) && ticketId(data)?.toLowerCase() === id.toLowerCase())
       return data as Ticket;
 
     const description: string | undefined = errorDescription(data);
 
     if (status === 404 && description === `Ticket '${id}' does not exist`) return undefined;
 
-    // A 4xx (400, an unknown-route 404) or an unexpected 2xx will not fix itself: log it louder
-    // than a 5xx.
-    const level = status >= 500 ? 'warn' : 'error';
+    const level: FailureLevel = failureLevel(status);
 
     logger[level]({ ...log, status, description }, 'forge-api ticket lookup failed');
 
     throw new ForgeApiError('forge-api ticket lookup failed', { status, description });
   }
 
-  // NOTE: anything but a 2xx with a boolean `allowed` is no usable answer, so it is thrown.
   async getBudget(requestId: string, signal?: AbortSignal): Promise<Budget> {
     const log: object = { requestId };
     const headers: Record<string, string> = { [Headers.X_REQUEST_ID]: requestId };
@@ -133,8 +135,7 @@ export class ForgeApiClient {
     }
 
     const description: string | undefined = errorDescription(data);
-    // NOTE: a 4xx or an unexpected 2xx will not fix itself, so it is louder than a 5xx.
-    const level: FailureLevel = isServerError(status) ? 'warn' : 'error';
+    const level: FailureLevel = failureLevel(status);
 
     logger[level]({ ...log, status, description }, 'forge-api budget lookup failed');
 
@@ -164,7 +165,7 @@ export class ForgeApiClient {
 
       logger.warn({ ...log, code, message }, `forge-api did not answer the ${lookup} lookup`);
 
-      throw new ForgeApiError(`forge-api did not answer the ${lookup} lookup`, { code });
+      throw new ForgeApiError(`forge-api did not answer the ${lookup} lookup`, { code, message });
     }
   }
 }
@@ -172,28 +173,48 @@ export class ForgeApiClient {
 // NOTE: only the code and message are logged, never the AxiosError with its request config.
 function noAnswer(err: unknown, deadline: AbortSignal, timeoutMs: number): NoAnswer {
   const timeout: NoAnswer = { code: 'ETIMEDOUT', message: `no answer within ${timeoutMs}ms` };
-  const failure: NoAnswer = isAxiosError(err) ? { code: err.code, message: err.message } : {};
+  const failure: NoAnswer = failureOf(err);
   const answer: NoAnswer = deadline.aborted ? timeout : failure;
 
   return answer;
 }
 
+// NOTE: an error that is not from axios still keeps its message, so the reason is not lost.
+function failureOf(err: unknown): NoAnswer {
+  if (isAxiosError(err)) {
+    const axiosFailure: NoAnswer = { code: err.code, message: err.message };
+
+    return axiosFailure;
+  }
+
+  const failure: NoAnswer = err instanceof Error ? { message: err.message } : {};
+
+  return failure;
+}
+
+// NOTE: a 4xx or an unexpected 2xx will not fix itself, so it is logged louder than a 5xx.
+function failureLevel(status: number): FailureLevel {
+  const level: FailureLevel = isServerError(status) ? 'warn' : 'error';
+
+  return level;
+}
+
 // The `id` of forge-api's Ticket body, if it has one.
 function ticketId(body: unknown): string | undefined {
-  if (typeof body !== 'object' || body === null) return undefined;
+  if (!isObject(body) || !('id' in body)) return undefined;
 
-  const { id } = body as { id?: unknown };
+  const id: string | undefined = isString(body.id) ? body.id : undefined;
 
-  return typeof id === 'string' ? id : undefined;
+  return id;
 }
 
 // forge-api's ErrorResponse: `{ description: string }`.
 function errorDescription(body: unknown): string | undefined {
-  if (typeof body !== 'object' || body === null) return undefined;
+  if (!isObject(body) || !('description' in body)) return undefined;
 
-  const { description } = body as { description?: unknown };
+  const description: string | undefined = isString(body.description) ? body.description : undefined;
 
-  return typeof description === 'string' ? description : undefined;
+  return description;
 }
 
 function isSuccess(status: number): boolean {
@@ -214,11 +235,17 @@ function isBoolean(value: unknown): value is boolean {
   return boolean;
 }
 
-// NOTE: forge-api's Budget body: an object whose `allowed` is a boolean.
+// NOTE: only allowed is read; the limits are left out when unset.
 function isBudget(body: unknown): body is Budget {
   const budget: boolean = isObject(body) && 'allowed' in body && isBoolean(body.allowed);
 
   return budget;
+}
+
+function isString(value: unknown): value is string {
+  const string: boolean = typeof value === 'string';
+
+  return string;
 }
 
 function isObject(value: unknown): value is object {
