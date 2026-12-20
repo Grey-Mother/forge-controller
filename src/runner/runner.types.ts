@@ -1,6 +1,8 @@
+import type { BudgetCheck } from './budget-check';
 import type { TicketCheck } from './ticket-check';
 import type { JobCreator } from './job-creator';
 import type { CapacityGate } from './capacity';
+import type { Sleep } from './sleep';
 
 // NOTE: the same run always maps to the same Job name.
 export interface StationJobRequest {
@@ -26,8 +28,13 @@ export interface JobCreatorConfig {
 
 export interface StationFlowDeps {
   ticketCheck: Pick<TicketCheck, 'waitForTicket'>;
+  // NOTE: absent while RUNNER_BUDGET_CHECK_ENABLED is false, so the flow skips the budget check.
+  budgetCheck?: Pick<BudgetCheck, 'isAllowed'>;
   capacity: Pick<CapacityGate, 'waitForCapacity'>;
   jobCreator: Pick<JobCreator, 'createForStation'>;
+  // NOTE: the wait before the ticket and the budget are checked again after the budget said no.
+  retryIntervalMs: number;
+  sleepFn?: Sleep;
 }
 
 export interface StationJobLog {

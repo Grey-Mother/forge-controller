@@ -1,16 +1,20 @@
+import { ForgeApiError } from '../../src/integrations/forge-api/forge-api.client';
 import { FlowContext, StationFlow } from '../../src/runner/station.consumer';
 import { Ticket } from '../../src/integrations/forge-api/forge-api.client';
+import { Budget } from '../../src/integrations/forge-api/forge-api.types';
 import { StationRequested } from '../../src/runner/station.message';
 import { StationJobRequest } from '../../src/runner/runner.types';
 import { createStationFlow } from '../../src/runner/station.flow';
 import { JobCreatorConfig } from '../../src/runner/runner.types';
 import { StationJobResult } from '../../src/runner/runner.types';
 import { MemoryJobs, memoryJobs } from '../utils/memory-jobs';
+import { BudgetCheck } from '../../src/runner/budget-check';
 import { JobCreator } from '../../src/runner/job-creator';
 import { ConflictError } from '../../src/helpers/errors';
 import { CapacityGate } from '../../src/runner/capacity';
 import { jobName } from '../../src/runner/job-name';
 import { Sleep } from '../../src/runner/sleep';
+import { waiting } from '../utils/metrics';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 
@@ -53,6 +57,7 @@ describe('createStationFlow', function () {
       ticketCheck: { waitForTicket },
       capacity,
       jobCreator: { createForStation },
+      retryIntervalMs: RETRY_INTERVAL_MS,
     });
 
     return gated;
@@ -218,6 +223,139 @@ describe('createStationFlow', function () {
     expect(createForStation).not.toHaveBeenCalled();
   });
 
+  describe('with the budget check', function () {
+    const NOT_ALLOWED: Budget = { allowed: false };
+    const ALLOWED: Budget = { allowed: true };
+
+    let getBudget: Mock<(requestId: string, signal?: AbortSignal) => Promise<Budget>>;
+
+    // NOTE: a real BudgetCheck and gate over the stubbed lookups, as wired with the flag on.
+    function budgetFlow(): StationFlow {
+      const capacity: CapacityGate = new CapacityGate(
+        { countRunning },
+        { maxWorkers: MAX_WORKERS, retryIntervalMs: RETRY_INTERVAL_MS },
+        sleep,
+      );
+
+      const budgeted: StationFlow = createStationFlow({
+        ticketCheck: { waitForTicket },
+        budgetCheck: new BudgetCheck({ getBudget }),
+        capacity,
+        jobCreator: { createForStation },
+        retryIntervalMs: RETRY_INTERVAL_MS,
+        sleepFn: sleep,
+      });
+
+      return budgeted;
+    }
+
+    beforeEach(function () {
+      getBudget = vi.fn().mockResolvedValue(ALLOWED);
+      flow = budgetFlow();
+    });
+
+    it('should create the Job when the budget allows', async function () {
+      const result: Promise<void> = flow(message, ctx);
+
+      await expect(result).resolves.toBeUndefined();
+      expect(waitForTicket).toHaveBeenCalledTimes(1);
+      expect(getBudget).toHaveBeenCalledExactlyOnceWith(REQUEST_ID, controller.signal);
+      expect(sleep).not.toHaveBeenCalled();
+      expect(createForStation).toHaveBeenCalledExactlyOnceWith(message);
+    });
+
+    it.each([
+      { label: 'does not allow', answer: (): Promise<Budget> => Promise.resolve(NOT_ALLOWED) },
+      {
+        label: 'gives no answer',
+        answer: (): Promise<Budget> =>
+          Promise.reject(new ForgeApiError('forge-api did not answer the budget lookup')),
+      },
+    ])(
+      'should sleep retry_interval and check the ticket again when the budget $label',
+      async function ({ answer }) {
+        getBudget.mockImplementationOnce(answer);
+
+        const result: Promise<void> = flow(message, ctx);
+
+        await expect(result).resolves.toBeUndefined();
+        expect(sleep).toHaveBeenCalledExactlyOnceWith(RETRY_INTERVAL_MS, controller.signal);
+        expect(waitForTicket).toHaveBeenCalledTimes(2);
+        expect(getBudget).toHaveBeenCalledTimes(2);
+
+        const [slept]: number[] = sleep.mock.invocationCallOrder;
+        const [, rechecked]: number[] = waitForTicket.mock.invocationCallOrder;
+
+        expect(rechecked).toBeGreaterThan(slept);
+        expect(countRunning).toHaveBeenCalledTimes(1);
+        expect(createForStation).toHaveBeenCalledExactlyOnceWith(message);
+      },
+    );
+
+    it('should resolve with no count and no Job when the ticket is gone on the re-check', async function () {
+      getBudget.mockResolvedValue(NOT_ALLOWED);
+      waitForTicket.mockResolvedValueOnce(ticket).mockResolvedValueOnce(undefined);
+
+      const result: Promise<void> = flow(message, ctx);
+
+      await expect(result).resolves.toBeUndefined();
+      expect(getBudget).toHaveBeenCalledTimes(1);
+      expect(sleep).toHaveBeenCalledTimes(1);
+      expect(countRunning).not.toHaveBeenCalled();
+      expect(createForStation).not.toHaveBeenCalled();
+    });
+
+    it('should reject with the abort reason and create nothing when the signal fires during the budget sleep', async function () {
+      const reason: Error = new Error('rebalance');
+
+      getBudget.mockResolvedValue(NOT_ALLOWED);
+      sleep.mockImplementation(async (): Promise<void> => {
+        controller.abort(reason);
+      });
+
+      const result: Promise<void> = flow(message, ctx);
+
+      await expect(result).rejects.toBe(reason);
+      expect(waitForTicket).toHaveBeenCalledTimes(1);
+      expect(countRunning).not.toHaveBeenCalled();
+      expect(createForStation).not.toHaveBeenCalled();
+      expect(await waiting('budget')).toBe(0);
+    });
+
+    it('should count the request as waiting on the budget only while it sleeps', async function () {
+      const before: number = await waiting('budget');
+      const during: number[] = [];
+
+      getBudget.mockResolvedValueOnce(NOT_ALLOWED).mockResolvedValueOnce(NOT_ALLOWED);
+      sleep.mockImplementation(async (): Promise<void> => {
+        during.push(await waiting('budget'));
+      });
+
+      waitForTicket.mockImplementation(async (): Promise<Ticket> => {
+        during.push(await waiting('budget'));
+
+        return ticket;
+      });
+
+      const result: Promise<void> = flow(message, ctx);
+
+      await expect(result).resolves.toBeUndefined();
+      expect(during).toEqual([before, before + 1, before, before + 1, before]);
+      expect(await waiting('budget')).toBe(before);
+    });
+
+    it('should skip the budget check when it is off, as before', async function () {
+      const off: StationFlow = gatedFlow(sleep);
+      const result: Promise<void> = off(message, ctx);
+
+      await expect(result).resolves.toBeUndefined();
+      expect(getBudget).not.toHaveBeenCalled();
+      expect(waitForTicket).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+      expect(createForStation).toHaveBeenCalledExactlyOnceWith(message);
+    });
+  });
+
   describe('with the real JobCreator over in-memory Jobs', function () {
     const LABEL_PREFIX: string = 'forge';
     const CREATOR_CONFIG: JobCreatorConfig = {
@@ -239,6 +377,7 @@ describe('createStationFlow', function () {
         ticketCheck: { waitForTicket },
         capacity,
         jobCreator,
+        retryIntervalMs: RETRY_INTERVAL_MS,
       });
 
       return restarted;
