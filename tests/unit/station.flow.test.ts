@@ -308,6 +308,7 @@ describe('createStationFlow', function () {
     it.each([
       {
         label: 'rejects, as the production sleep does',
+        ticketChecks: 1,
         abortDuring: async (reason: Error): Promise<void> => {
           controller.abort(reason);
 
@@ -316,23 +317,31 @@ describe('createStationFlow', function () {
       },
       {
         label: 'resolves as the signal fires',
+        ticketChecks: 2,
         abortDuring: async (reason: Error): Promise<void> => {
           controller.abort(reason);
         },
       },
     ])(
       'should reject with the abort reason and create nothing when the budget sleep $label',
-      async function ({ abortDuring }) {
+      async function ({ ticketChecks, abortDuring }) {
         const reason: Error = new Error('rebalance');
         const before: number = await waiting('budget');
 
         getBudget.mockResolvedValue(NOT_ALLOWED);
         sleep.mockImplementation(async (): Promise<void> => abortDuring(reason));
+        // NOTE: as TicketCheck does, the ticket check throws once the signal has fired.
+        waitForTicket.mockImplementation(async (): Promise<Ticket> => {
+          controller.signal.throwIfAborted();
+
+          return ticket;
+        });
 
         const result: Promise<void> = flow(message, ctx);
 
         await expect(result).rejects.toBe(reason);
-        expect(waitForTicket).toHaveBeenCalledTimes(1);
+        expect(waitForTicket).toHaveBeenCalledTimes(ticketChecks);
+        expect(getBudget).toHaveBeenCalledTimes(1);
         expect(countRunning).not.toHaveBeenCalled();
         expect(createForStation).not.toHaveBeenCalled();
         expect(await waiting('budget')).toBe(before);

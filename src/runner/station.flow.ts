@@ -1,7 +1,7 @@
 import { StationFlowDeps, StationJobLog, StationJobResult } from './runner.types';
 import { Ticket } from '../integrations/forge-api/forge-api.client';
 import { TicketRequest, TicketWaitOptions } from './ticket-check';
-import { BlockedBy, waitingGauge } from './runner.metrics';
+import { WaitingLabels, waitingGauge } from './runner.metrics';
 import { StationRequested } from './station.message';
 import { StationFlow } from './station.consumer';
 import { logger } from '../helpers/logger';
@@ -24,7 +24,6 @@ async function hasBudget(
   request: TicketRequest,
   signal: AbortSignal,
 ): Promise<boolean> {
-  // NOTE: RUNNER_BUDGET_CHECK_ENABLED is off, so there is no budget to wait on.
   if (!budgetCheck) return true;
 
   const allowed: boolean = await budgetCheck.isAllowed(request, signal);
@@ -37,7 +36,7 @@ async function sleepOnBudget(
   { retryIntervalMs, sleepFn = defaultSleep }: StationFlowDeps,
   signal: AbortSignal,
 ): Promise<void> {
-  const labels: { blocked_by: BlockedBy } = { blocked_by: 'budget' };
+  const labels: WaitingLabels = { blocked_by: 'budget' };
 
   waitingGauge.inc(labels);
 
@@ -67,8 +66,6 @@ async function validate(
     if (allowed) return found;
 
     await sleepOnBudget(deps, signal);
-    // NOTE: a sleep that ends as the signal fires must not check the ticket again.
-    signal.throwIfAborted();
   }
 }
 
