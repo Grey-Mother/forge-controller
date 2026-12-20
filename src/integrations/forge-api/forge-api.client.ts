@@ -1,4 +1,5 @@
-import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
+import { Lookup, NoAnswer } from './forge-api.types';
 import { Headers } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 
@@ -83,29 +84,13 @@ export class ForgeApiClient {
 
     if (!UUID.test(id)) throw new InvalidTicketIdError(id);
 
-    // A hard deadline for the whole request; axios's own timeout only watches the socket.
-    const deadline: AbortSignal = AbortSignal.timeout(this.config.timeoutMs);
-    let response: AxiosResponse;
+    const headers: Record<string, string> = {
+      [Headers.X_REQUEST_ID]: requestId,
+      [Headers.X_USER_ID]: ANY_USER,
+    };
 
-    try {
-      response = await this.http.get(`/v1/tickets/${id}`, {
-        headers: { [Headers.X_REQUEST_ID]: requestId, [Headers.X_USER_ID]: ANY_USER },
-        signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
-      });
-    } catch (err) {
-      signal?.throwIfAborted();
-
-      // Timeout, connection refused, DNS: no answer. Only its code and message are logged, not the
-      // whole AxiosError. A deadline hit surfaces as axios's ERR_CANCELED.
-      const { code, message } = deadline.aborted
-        ? { code: 'ETIMEDOUT', message: `no answer within ${this.config.timeoutMs}ms` }
-        : (err as { code?: string; message?: string });
-
-      logger.warn({ ...log, code, message }, 'forge-api did not answer the ticket lookup');
-
-      throw new ForgeApiError('forge-api did not answer the ticket lookup', { code });
-    }
-
+    const path: string = `/v1/tickets/${id}`;
+    const response: AxiosResponse = await this.send(path, headers, 'ticket', log, signal);
     const { status, data } = response;
 
     if (status >= 200 && status < 300 && ticketId(data)?.toLowerCase() === id.toLowerCase())
@@ -123,6 +108,42 @@ export class ForgeApiClient {
 
     throw new ForgeApiError('forge-api ticket lookup failed', { status, description });
   }
+
+  // NOTE: no answer (timeout, connection refused, DNS) is logged and thrown as a ForgeApiError.
+  private async send(
+    path: string,
+    headers: Record<string, string>,
+    lookup: Lookup,
+    log: object,
+    signal?: AbortSignal,
+  ): Promise<AxiosResponse> {
+    // NOTE: a hard deadline for the whole request; axios's own timeout only watches the socket.
+    const deadline: AbortSignal = AbortSignal.timeout(this.config.timeoutMs);
+    const linked: AbortSignal = signal ? AbortSignal.any([deadline, signal]) : deadline;
+
+    try {
+      const response: AxiosResponse = await this.http.get(path, { headers, signal: linked });
+
+      return response;
+    } catch (err) {
+      signal?.throwIfAborted();
+
+      const { code, message }: NoAnswer = noAnswer(err, deadline, this.config.timeoutMs);
+
+      logger.warn({ ...log, code, message }, `forge-api did not answer the ${lookup} lookup`);
+
+      throw new ForgeApiError(`forge-api did not answer the ${lookup} lookup`, { code });
+    }
+  }
+}
+
+// NOTE: only the code and message are logged, never the AxiosError with its request config.
+function noAnswer(err: unknown, deadline: AbortSignal, timeoutMs: number): NoAnswer {
+  const timeout: NoAnswer = { code: 'ETIMEDOUT', message: `no answer within ${timeoutMs}ms` };
+  const failure: NoAnswer = isAxiosError(err) ? { code: err.code, message: err.message } : {};
+  const answer: NoAnswer = deadline.aborted ? timeout : failure;
+
+  return answer;
 }
 
 // The `id` of forge-api's Ticket body, if it has one.
