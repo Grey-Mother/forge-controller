@@ -1,5 +1,7 @@
-import axios, { AxiosInstance, AxiosResponse } from 'axios';
-import { Headers } from '../../helpers/constants';
+import { Budget, FailureLevel, Lookup, NoAnswer } from './forge-api.types';
+import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
+import { ForgeApi, Headers } from '../../helpers/constants';
+import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
 
 /**
@@ -10,6 +12,8 @@ import { logger } from '../../helpers/logger';
  *   `Ticket '<id>' does not exist`; a malformed id is a 400 from the request validator.
  * - The route needs no auth, so no `Authorization` header is sent. It does need `X-User-Id`;
  *   the controller is no user, so it sends the wildcard `*`.
+ * - `GET /v1/budget` (`getBudget`, GM-035) reads the month's budget. It takes `X-Request-Id` only,
+ *   no `X-User-Id` and no auth; `allowed` says whether more runs may start.
  */
 
 /** forge-api's `Ticket`: the fields the controller reads. The body carries more; they are kept. */
@@ -31,7 +35,7 @@ export class InvalidTicketIdError extends Error {
   }
 }
 
-/** forge-api gave no usable answer: no answer at all, or one that is neither the ticket nor its 404. */
+/** forge-api gave no usable answer: no answer at all, or one that is not what was asked for. */
 export class ForgeApiError extends Error {
   override readonly name = 'ForgeApiError';
 
@@ -83,62 +87,164 @@ export class ForgeApiClient {
 
     if (!UUID.test(id)) throw new InvalidTicketIdError(id);
 
-    // A hard deadline for the whole request; axios's own timeout only watches the socket.
-    const deadline: AbortSignal = AbortSignal.timeout(this.config.timeoutMs);
-    let response: AxiosResponse;
+    const headers: Record<string, string> = {
+      [Headers.X_REQUEST_ID]: requestId,
+      [Headers.X_USER_ID]: ANY_USER,
+    };
 
-    try {
-      response = await this.http.get(`/v1/tickets/${id}`, {
-        headers: { [Headers.X_REQUEST_ID]: requestId, [Headers.X_USER_ID]: ANY_USER },
-        signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
-      });
-    } catch (err) {
-      signal?.throwIfAborted();
-
-      // Timeout, connection refused, DNS: no answer. Only its code and message are logged, not the
-      // whole AxiosError. A deadline hit surfaces as axios's ERR_CANCELED.
-      const { code, message } = deadline.aborted
-        ? { code: 'ETIMEDOUT', message: `no answer within ${this.config.timeoutMs}ms` }
-        : (err as { code?: string; message?: string });
-
-      logger.warn({ ...log, code, message }, 'forge-api did not answer the ticket lookup');
-
-      throw new ForgeApiError('forge-api did not answer the ticket lookup', { code });
-    }
-
+    const path: string = `/v1/tickets/${id}`;
+    const response: AxiosResponse = await this.send(path, headers, 'ticket', log, signal);
     const { status, data } = response;
 
-    if (status >= 200 && status < 300 && ticketId(data)?.toLowerCase() === id.toLowerCase())
+    if (isSuccess(status) && ticketId(data)?.toLowerCase() === id.toLowerCase())
       return data as Ticket;
 
     const description: string | undefined = errorDescription(data);
 
     if (status === 404 && description === `Ticket '${id}' does not exist`) return undefined;
 
-    // A 4xx (400, an unknown-route 404) or an unexpected 2xx will not fix itself: log it louder
-    // than a 5xx.
-    const level = status >= 500 ? 'warn' : 'error';
+    const level: FailureLevel = failureLevel(status);
 
     logger[level]({ ...log, status, description }, 'forge-api ticket lookup failed');
 
     throw new ForgeApiError('forge-api ticket lookup failed', { status, description });
   }
+
+  async getBudget(requestId: string, signal?: AbortSignal): Promise<Budget> {
+    const log: object = { requestId };
+    const headers: Record<string, string> = { [Headers.X_REQUEST_ID]: requestId };
+    const response: AxiosResponse = await this.send(
+      ForgeApi.BUDGET_PATH,
+      headers,
+      'budget',
+      log,
+      signal,
+    );
+
+    const { status, data }: AxiosResponse<unknown> = response;
+
+    if (isSuccess(status) && isBudget(data)) {
+      const budget: Budget = { allowed: data.allowed };
+
+      return budget;
+    }
+
+    const description: string | undefined = errorDescription(data);
+    const level: FailureLevel = failureLevel(status);
+
+    logger[level]({ ...log, status, description }, 'forge-api budget lookup failed');
+
+    throw new ForgeApiError('forge-api budget lookup failed', { status, description });
+  }
+
+  // NOTE: no answer (timeout, connection refused, DNS) is logged and thrown as a ForgeApiError.
+  private async send(
+    path: string,
+    headers: Record<string, string>,
+    lookup: Lookup,
+    log: object,
+    signal?: AbortSignal,
+  ): Promise<AxiosResponse> {
+    // NOTE: a hard deadline for the whole request; axios's own timeout only watches the socket.
+    const deadline: AbortSignal = AbortSignal.timeout(this.config.timeoutMs);
+    const linked: AbortSignal = signal ? AbortSignal.any([deadline, signal]) : deadline;
+
+    try {
+      const response: AxiosResponse = await this.http.get(path, { headers, signal: linked });
+
+      return response;
+    } catch (err) {
+      signal?.throwIfAborted();
+
+      const { code, message }: NoAnswer = noAnswer(err, deadline, this.config.timeoutMs);
+
+      logger.warn({ ...log, code, message }, `forge-api did not answer the ${lookup} lookup`);
+
+      throw new ForgeApiError(`forge-api did not answer the ${lookup} lookup`, { code });
+    }
+  }
+}
+
+// NOTE: only the code and message are logged, never the AxiosError with its request config.
+function noAnswer(err: unknown, deadline: AbortSignal, timeoutMs: number): NoAnswer {
+  const timeout: NoAnswer = { code: 'ETIMEDOUT', message: `no answer within ${timeoutMs}ms` };
+  const failure: NoAnswer = failureOf(err);
+  const answer: NoAnswer = deadline.aborted ? timeout : failure;
+
+  return answer;
+}
+
+// NOTE: an error that is not from axios still keeps its message, so the reason is not lost.
+function failureOf(err: unknown): NoAnswer {
+  if (isAxiosError(err)) {
+    const axiosFailure: NoAnswer = { code: err.code, message: err.message };
+
+    return axiosFailure;
+  }
+
+  const failure: NoAnswer = err instanceof Error ? { message: err.message } : {};
+
+  return failure;
+}
+
+// NOTE: a 4xx or an unexpected 2xx will not fix itself, so it is logged louder than a 5xx.
+function failureLevel(status: number): FailureLevel {
+  const level: FailureLevel = isServerError(status) ? 'warn' : 'error';
+
+  return level;
 }
 
 // The `id` of forge-api's Ticket body, if it has one.
 function ticketId(body: unknown): string | undefined {
-  if (typeof body !== 'object' || body === null) return undefined;
+  if (!isObject(body) || !('id' in body)) return undefined;
 
-  const { id } = body as { id?: unknown };
+  const id: string | undefined = isString(body.id) ? body.id : undefined;
 
-  return typeof id === 'string' ? id : undefined;
+  return id;
 }
 
 // forge-api's ErrorResponse: `{ description: string }`.
 function errorDescription(body: unknown): string | undefined {
-  if (typeof body !== 'object' || body === null) return undefined;
+  if (!isObject(body) || !('description' in body)) return undefined;
 
-  const { description } = body as { description?: unknown };
+  const description: string | undefined = isString(body.description) ? body.description : undefined;
 
-  return typeof description === 'string' ? description : undefined;
+  return description;
+}
+
+function isSuccess(status: number): boolean {
+  const success: boolean = status >= StatusCodes.OK && status < StatusCodes.MULTIPLE_CHOICES;
+
+  return success;
+}
+
+function isServerError(status: number): boolean {
+  const serverError: boolean = status >= StatusCodes.INTERNAL_SERVER_ERROR;
+
+  return serverError;
+}
+
+function isBoolean(value: unknown): value is boolean {
+  const boolean: boolean = typeof value === 'boolean';
+
+  return boolean;
+}
+
+// NOTE: only allowed is read; the limits are left out when unset.
+function isBudget(body: unknown): body is Budget {
+  const budget: boolean = isObject(body) && 'allowed' in body && isBoolean(body.allowed);
+
+  return budget;
+}
+
+function isString(value: unknown): value is string {
+  const string: boolean = typeof value === 'string';
+
+  return string;
+}
+
+function isObject(value: unknown): value is object {
+  const object: boolean = typeof value === 'object' && value !== null;
+
+  return object;
 }

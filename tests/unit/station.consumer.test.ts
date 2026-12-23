@@ -767,6 +767,7 @@ describe('StationRequestedHandler with the real flow and JobCreator', function (
       ticketCheck: { waitForTicket },
       capacity,
       jobCreator,
+      retryIntervalMs: RETRY_INTERVAL_MS,
     });
 
     return flow;

@@ -7,6 +7,7 @@ import { loadJobTemplate, readDefaultModel } from './integrations/k8s/k8s.templa
 import { CapacityGate } from './runner/capacity';
 import { ForgeApiClient } from './integrations/forge-api/forge-api.client';
 import { TicketCheck, TicketCheckConfig } from './runner/ticket-check';
+import { BudgetCheck, budgetCheckFor } from './runner/budget-check';
 import { createStationFlow } from './runner/station.flow';
 import { createStationConsumer, StationFlow } from './runner/station.consumer';
 import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
@@ -35,9 +36,21 @@ function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
 
   const retry: TicketCheckConfig = { retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS };
   const ticketCheck: TicketCheck = new TicketCheck(forgeApi, retry);
+  const budgetCheck: BudgetCheck | undefined = budgetCheckFor(
+    env.RUNNER_BUDGET_CHECK_ENABLED,
+    forgeApi,
+  );
+
   const config: JobCreatorConfig = jobCreatorConfig();
   const jobCreator: JobCreator = new JobCreator(jobs, config);
-  const deps: StationFlowDeps = { ticketCheck, capacity, jobCreator };
+  const deps: StationFlowDeps = {
+    ticketCheck,
+    capacity,
+    jobCreator,
+    retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS,
+    ...(budgetCheck && { budgetCheck }),
+  };
+
   const flow: StationFlow = createStationFlow(deps);
 
   return flow;

@@ -62,8 +62,8 @@ Kubernetes is the count, so the controller keeps no state.
   the whole wait, so the consumer stays in its group even though the retry interval is longer than
   the session timeout. `signal` stops it on shutdown.
 
-The station flow (`src/runner/station.flow.ts`) runs: ticket check, capacity wait, create the Job,
-commit. The offset is committed only after the Job exists: created, or already there for the same
+The station flow (`src/runner/station.flow.ts`) runs: ticket check, budget check (when
+`RUNNER_BUDGET_CHECK_ENABLED` is on), capacity wait, create the Job, commit. The offset is committed only after the Job exists: created, or already there for the same
 run (AlreadyExists). A crash or rebalance before the commit redelivers the message; its create hits
 AlreadyExists and commits, so a run never gets a second worker. While the flow waits, the consumer
 heartbeats on its own timer, so no heartbeat is passed to the gate.
@@ -73,7 +73,7 @@ over by up to one Job per replica (each replica handles one message at a time).
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
 are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails, `forge_api` when
-the ticket check gets no answer) and `forge_runner_admission_wait_seconds{outcome}` (histogram;
+the ticket check gets no answer, `budget` while the budget check says no or gets no answer) and `forge_runner_admission_wait_seconds{outcome}` (histogram;
 `admitted` or `aborted`).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
@@ -205,6 +205,28 @@ Validation step 2 from the design asks forge-api (greymother-api) whether the ti
 Metrics: `forge_runner_tickets_not_found_total` (counter) and `forge_runner_waiting{blocked_by="forge_api"}`
 (how many requests are waiting for forge-api to answer).
 
+## Budget check
+
+Validation step 3 from the design asks forge-api whether the month's budget allows more runs. It is
+off unless `RUNNER_BUDGET_CHECK_ENABLED` is `true` (chart: `runner.budgetCheckEnabled`, default
+`false`). Keep it off until forge-api serves `GET /v1/budget` (GM-035).
+
+- `src/integrations/forge-api/forge-api.client.ts`: `getBudget(requestId, signal?)` calls forge-api's
+  `getBudget`, `GET /v1/budget`, with `X-Request-Id` only (no `X-User-Id`, no auth).
+  - Returns `{ allowed }` for a 2xx whose body has a boolean `allowed`.
+  - Throws `ForgeApiError` (logged) for everything else: timeout, connection error, 4xx, 5xx and
+    any other 2xx.
+- `src/runner/budget-check.ts`: `BudgetCheck.isAllowed({ ticketId, requestId }, signal)` resolves
+  `true` when forge-api allows, and `false`, logged, when it does not or gives no usable answer. An
+  abort rejects with its reason. It never sleeps.
+- The station flow runs it after the ticket check. On `false` it sleeps `RUNNER_RETRY_INTERVAL_MS`
+  and starts again from the ticket check, so a ticket deleted meanwhile is dropped. Nothing is
+  created or committed while it waits; the consumer heartbeats for the whole flow. On `true` it goes
+  on to the capacity wait. With the flag off, the flow skips the check.
+
+Metrics: `forge_runner_waiting{blocked_by="budget"}` (how many requests are sleeping on the budget;
+the ticket re-check is not counted under it).
+
 ## Station consumer
 
 `src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. It is off unless
@@ -258,8 +280,8 @@ processed. A group with a committed offset resumes from it.
 - Shutdown stops the in-flight flow first, then disconnects.
 
 The flow wired at boot (`src/runner/station.flow.ts`) is described in [Concurrency](#concurrency).
-A missing or invalid ticket is committed with no Job. A found ticket waits for capacity, then its
-Job is created and the message committed. A failed create is not committed and is retried.
+A missing or invalid ticket is committed with no Job. A found ticket waits for budget (when the
+budget check is on), then for capacity, then its Job is created and the message committed. A failed create is not committed and is retried.
 
 ## Environment variables
 
@@ -298,7 +320,8 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
 | `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
 | `RUNNER_STATION_CONSUMER_ENABLED`    | bool   | `false`                            | Consume `station.requested`; see [Station consumer](#station-consumer).                   |
-| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: sleep between checks when full or forge-api is down. |
+| `RUNNER_BUDGET_CHECK_ENABLED`        | bool   | `false`                            | Ask forge-api's budget after the ticket check; see [Budget check](#budget-check).         |
+| `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: the sleep while full, out of budget or no answer.    |
 | `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS` | int    | `3600`                             | `activeDeadlineSeconds` on worker Jobs (at least 1); a pod that never starts fails then.  |
 | `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; in the cluster, the chart's required `forgeApi.url`. |
 | `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                |

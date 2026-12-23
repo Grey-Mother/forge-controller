@@ -4,8 +4,10 @@ import {
   InvalidTicketIdError,
 } from '../../src/integrations/forge-api/forge-api.client';
 import http, { IncomingMessage, Server, ServerResponse } from 'http';
+import { MockInstance, vi } from 'vitest';
+import { randomUUID } from 'crypto';
 import { AddressInfo } from 'net';
-import { vi } from 'vitest';
+import { Axios } from 'axios';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 const { logger } = vi.hoisted(() => ({
@@ -258,6 +260,168 @@ describe('ForgeApiClient.getTicket', function () {
       'name',
       'AbortError',
     );
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('ForgeApiClient.getBudget', function () {
+  const FAILED: string = 'forge-api budget lookup failed';
+  const NO_ANSWER: string = 'forge-api did not answer the budget lookup';
+
+  let requestId: string;
+
+  beforeEach(function () {
+    requestId = `forge.station.requested-0-${randomUUID()}`;
+  });
+
+  it('should GET /v1/budget with X-Request-Id only', async function () {
+    handler = reply(200, { month: '2026-12', spent_usd: 412.5, allowed: true });
+
+    await expect(client().getBudget(requestId)).resolves.toEqual({ allowed: true });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].method).toBe('GET');
+    expect(requests[0].url).toBe('/v1/budget');
+    expect(requests[0].headers['x-request-id']).toBe(requestId);
+    expect(requests[0].headers['x-user-id']).toBeUndefined();
+    expect(requests[0].headers.authorization).toBeUndefined();
+  });
+
+  it.each([
+    {
+      label: 'no limit set',
+      body: { month: '2026-12', spent_usd: 412.5, allowed: true },
+      expected: { allowed: true },
+    },
+    {
+      label: 'the monthly limit used up',
+      body: {
+        month: '2026-12',
+        spent_usd: 503.25,
+        allowed: false,
+        monthly_usd: 500,
+        remaining_usd: 0,
+        ticket_cap_usd: 25,
+      },
+      expected: { allowed: false },
+    },
+  ])('should resolve only allowed for a 200 with $label', async function ({ body, expected }) {
+    handler = reply(200, body);
+
+    await expect(client().getBudget(requestId)).resolves.toEqual(expected);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'a 200 without allowed', status: 200, body: { month: '2026-12', spent_usd: 1 } },
+    { label: 'a 200 with a string allowed', status: 200, body: { allowed: 'true' } },
+    { label: 'a 200 with no body', status: 200, body: undefined },
+    { label: 'a 400', status: 400, body: { description: 'X-Request-Id is required' } },
+    { label: 'a 404', status: 404, body: { description: 'no such route' } },
+  ])(
+    'should reject $label with a ForgeApiError, logged as an error',
+    async function ({ status, body }) {
+      const description: string | undefined = body?.description;
+
+      handler = reply(status, body);
+
+      await expect(client().getBudget(requestId)).rejects.toMatchObject({
+        name: 'ForgeApiError',
+        message: FAILED,
+        details: { status, description },
+      });
+
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        { requestId, status, description },
+        FAILED,
+      );
+    },
+  );
+
+  it.each([
+    { status: 500, description: 'Internal Server Error' },
+    { status: 503, description: 'Service Unavailable' },
+  ])(
+    'should reject a $status with a ForgeApiError, logged as a warning',
+    async function ({ status, description }) {
+      handler = reply(status, { description });
+
+      await expect(client().getBudget(requestId)).rejects.toMatchObject({
+        name: 'ForgeApiError',
+        message: FAILED,
+        details: { status, description },
+      });
+
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        { requestId, status, description },
+        FAILED,
+      );
+    },
+  );
+
+  it('should reject a timeout with a ForgeApiError', async function () {
+    handler = () => {}; // NOTE: never answers.
+
+    await expect(client({ timeoutMs: 50 }).getBudget(requestId)).rejects.toMatchObject({
+      name: 'ForgeApiError',
+      message: NO_ANSWER,
+      details: { code: 'ETIMEDOUT' },
+    });
+
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      { requestId, code: 'ETIMEDOUT', message: 'no answer within 50ms' },
+      NO_ANSWER,
+    );
+  });
+
+  it('should reject a refused connection with a ForgeApiError', async function () {
+    // NOTE: nothing listens on port 1, so the connection is refused.
+    const refused: ForgeApiClient = client({ baseUrl: 'http://127.0.0.1:1' });
+
+    await expect(refused.getBudget(requestId)).rejects.toMatchObject({
+      name: 'ForgeApiError',
+      message: NO_ANSWER,
+      details: { code: 'ECONNREFUSED' },
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId, code: 'ECONNREFUSED' }),
+      NO_ANSWER,
+    );
+  });
+
+  it('should keep the message of an error that is not from axios', async function () {
+    // NOTE: the spy must exist before the client, since axios binds its methods at create time.
+    const get: MockInstance = vi.spyOn(Axios.prototype, 'get');
+    const error: Error = new Error('boom');
+
+    get.mockRejectedValueOnce(error);
+
+    try {
+      await expect(client().getBudget(requestId)).rejects.toMatchObject({
+        name: 'ForgeApiError',
+        message: NO_ANSWER,
+      });
+
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        { requestId, code: undefined, message: 'boom' },
+        NO_ANSWER,
+      );
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it('should reject with the abort reason when the caller cancels a lookup in flight', async function () {
+    const controller: AbortController = new AbortController();
+
+    handler = () => controller.abort(); // NOTE: the request arrived; cancel before any answer.
+
+    await expect(client().getBudget(requestId, controller.signal)).rejects.toHaveProperty(
+      'name',
+      'AbortError',
+    );
+
     expect(logger.warn).not.toHaveBeenCalled();
   });
 });

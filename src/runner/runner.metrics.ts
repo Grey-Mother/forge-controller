@@ -11,8 +11,10 @@ const Names = {
 } as const;
 
 // global: no room under max_workers. k8s: the running-Job count failed (Kubernetes API).
-// forge_api: the ticket check got no answer.
-export type BlockedBy = 'global' | 'k8s' | 'forge_api';
+// forge_api: the ticket check got no answer. budget: the budget check said no or got no answer.
+export type BlockedBy = 'global' | 'k8s' | 'forge_api' | 'budget';
+
+export type WaitingLabels = { blocked_by: BlockedBy };
 
 export type AdmissionOutcome = 'admitted' | 'aborted';
 

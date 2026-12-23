@@ -77,6 +77,7 @@ spec:
             - { name: RUNNER_RETRY_INTERVAL_MS, value: {{ int64 .Values.runner.retryIntervalMs | quote }} }
             - { name: RUNNER_JOB_ACTIVE_DEADLINE_SECONDS, value: {{ int64 .Values.runner.jobActiveDeadlineSeconds | quote }} }
             - { name: RUNNER_STATION_CONSUMER_ENABLED, value: {{ .Values.runner.stationConsumerEnabled | toString | quote }} }
+            - { name: RUNNER_BUDGET_CHECK_ENABLED, value: {{ .Values.runner.budgetCheckEnabled | toString | quote }} }
             - { name: ENABLE_DEBUG_ROUTES, value: {{ .Values.debugRoutes.enabled | quote }} }
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
