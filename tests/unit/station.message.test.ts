@@ -8,6 +8,7 @@ const valid = {
   agent_type: 'code',
   attempt: 1,
   repositories: ['grey-mother/forge', 'grey-mother/agent'],
+  organization: 'grey-mother',
 };
 const encode = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
 
@@ -22,6 +23,15 @@ describe('parseStationRequested', function () {
       data: { ...valid, attempt: 0 },
     });
   });
+
+  it.each(['grey-mother', 'Grey-Mother', '123', 'a', `${'a'.repeat(38)}1`])(
+    'should accept the organization %s',
+    function (organization) {
+      const message = { ...valid, organization };
+
+      expect(parseStationRequested(encode(message))).toEqual({ success: true, data: message });
+    },
+  );
 
   it('should accept a message without repositories, as before its ticket is planned', function () {
     const message = { ...valid, station: 'plan', agent_type: 'plan', repositories: [] };
@@ -127,6 +137,14 @@ describe('parseStationRequested', function () {
     ['a "." owner', { ...valid, repositories: ['./forge'] }],
     ['a ".." repo name', { ...valid, repositories: ['grey-mother/..'] }],
     ['a ticket_id with a wrong shape', { ...valid, ticket_id: '9b2e6c1d0a3f4c8b8e7d5f4a2b1c9d07' }],
+    ['a missing organization', without('organization')],
+    ['an empty organization', { ...valid, organization: '' }],
+    ['a null organization', { ...valid, organization: null }],
+    ['a numeric organization', { ...valid, organization: 42 }],
+    ['an organization over 39 characters', { ...valid, organization: 'a'.repeat(40) }],
+    ['an organization that ends with a dash', { ...valid, organization: 'grey-' }],
+    ['an organization with a slash', { ...valid, organization: 'grey-mother/forge' }],
+    ['an organization that would break the Job template', { ...valid, organization: 'a\nx: y' }],
   ])('should reject %s as schema', function (_name, value) {
     const result = parseStationRequested(encode(value));
 

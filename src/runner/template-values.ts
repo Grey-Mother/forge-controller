@@ -6,7 +6,7 @@ import { StationRequested } from './station.message';
  * the caller gives one: the template's default (readDefaultModel).
  */
 export function templateValuesFor(
-  { run_id: runId, ticket_id: ticketId, agent_type: agentType }: StationRequested,
+  { run_id: runId, ticket_id: ticketId, agent_type: agentType, organization }: StationRequested,
   model: string,
 ): TemplateValues {
   const values: TemplateValues = {
@@ -16,6 +16,8 @@ export function templateValuesFor(
     model,
     // The ticket's id, not its key: the agent asks forge-api for its run by this id.
     ticketId,
+    // Lower case, as the names of the organization's Secrets and ConfigMaps are.
+    githubOrg: organization.toLowerCase(),
   };
 
   return values;

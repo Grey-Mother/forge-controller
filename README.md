@@ -22,10 +22,11 @@ Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). 
 - `GET /v1/k8s/jobs?labelSelector=` · `GET /v1/k8s/jobs/:name` · `GET /v1/k8s/jobs/:name/pods`
 - `GET /v1/k8s/running-count`: the capacity count (managed-by label, not Complete or Failed)
 - `POST /v1/k8s/jobs`: create a worker Job
-  (`{ name, agentType?, model?, ticketId?, image?, command?, args?, env?, labels?, activeDeadlineSeconds? }`).
-  The first four fill the [template's placeholders](#worker-job-template): `name` is also the run
+  (`{ name, agentType?, model?, ticketId?, githubOrg?, image?, command?, args?, env?, labels?, activeDeadlineSeconds? }`).
+  The first five fill the [template's placeholders](#worker-job-template): `name` is also the run
   id, `model` defaults to the template's `default-model` and `ticketId` to empty. With the agent's
-  template, `{ "name": "run-1", "agentType": "plan" }` is enough; `image` and the fields after it
+  template, `{ "name": "run-1", "agentType": "plan" }` is enough, plus `githubOrg` when the template
+  has `__GITHUB_ORG__`; `image` and the fields after it
   are for a template with a `worker` container, like the local one. Answers
   `429` with `Retry-After` when `RUNNER_MAX_WORKERS` Jobs are already running. Label keys and
   values, env names, the image and the values of the placeholders the template has are checked
@@ -84,7 +85,7 @@ Every worker Job starts from a Job manifest (a `batch/v1` Job): containers, reso
 nodeSelector, tolerations, volumes and so on go there. In Grey-Mother it is the template the
 [agent](https://github.com/Grey-Mother/agent) chart publishes, and its
 [docs/job-template.md](https://github.com/Grey-Mother/agent/blob/main/docs/job-template.md) is the
-contract. The template describes the whole pod and leaves four text placeholders for the run. The
+contract. The template describes the whole pod and leaves five text placeholders for the run. The
 controller fills them from the `station.requested` message:
 
 | Placeholder      | Filled with                                                                                                 |
@@ -92,6 +93,7 @@ controller fills them from the `station.requested` message:
 | `__RUN_ID__`     | The message's `run_id`, in lower case.                                                                      |
 | `__AGENT_TYPE__` | The message's `agent_type` (`plan`, `code`, `review`...).                                                   |
 | `__TICKET_ID__`  | The message's `ticket_id`: the ticket's id in forge-api, not its key.                                       |
+| `__GITHUB_ORG__` | The message's `organization`, in lower case: the GitHub organization the ticket belongs to.                 |
 | `__MODEL__`      | The key `default-model` of the template's ConfigMap, a file next to the template. A message names no model. |
 
 Each value the template uses is checked before it is pasted in, so none can change the structure
@@ -102,6 +104,15 @@ or number that YAML reads as something other than text (`true`, `null`, `123`), 
 writes them without quotes. A value that fails the check fails that Job's creation. A value for a
 placeholder the template does not have is not checked, so a template without placeholders is used
 as it is, and a template without `__MODEL__` needs no `default-model`.
+
+`__GITHUB_ORG__` is how a run reaches its own organization's Secrets and ConfigMaps and no other:
+the template writes it after a prefix it fixes, as in `secretName: github-app-__GITHUB_ORG__`, so
+no message can name another Secret of the namespace. Its value is a GitHub login in lower case:
+letters, digits and dashes, starting and ending with a letter or digit, at most 39 characters. A
+login may be `123` or `true`, so a template that writes the placeholder alone must quote it. It is
+never empty: a message without `organization` is malformed and dropped, whether or not the template
+has the placeholder (see [Station consumer](#station-consumer)). So forge-api must send
+`organization` with every request before this version of the controller is deployed.
 
 A placeholder the controller does not know stops it at startup, and fails the Job's creation if
 the template is edited to have one later.
@@ -241,7 +252,9 @@ processed. A group with a committed offset resumes from it.
   `ticket_id` (UUIDs), `ticket_key` and `station` (1 to 63 letters, digits, `.`, `_` or `-`,
   starting with a letter or digit), `agent_type` (what the template's `__AGENT_TYPE__` takes, see
   [Worker Job template](#worker-job-template); forge-api sends `plan`, `code` or `review`),
-  `attempt` (an integer from 0 to 1000) and `repositories` (an array of `owner/repo`, empty until the ticket is planned). Other fields are ignored. The ticket
+  `attempt` (an integer from 0 to 1000), `repositories` (an array of `owner/repo`, empty until the ticket is planned)
+  and `organization` (the login of the ticket's GitHub organization, in either case: what the
+  template's `__GITHUB_ORG__` takes once lowered). All are required. Other fields are ignored. The ticket
   check looks the ticket up by `ticket_id`; `ticket_key` is logged. Example:
 
   ```json
@@ -252,7 +265,8 @@ processed. A group with a committed offset resumes from it.
     "station": "build",
     "agent_type": "code",
     "attempt": 1,
-    "repositories": ["grey-mother/forge", "grey-mother/agent"]
+    "repositories": ["grey-mother/forge", "grey-mother/agent"],
+    "organization": "grey-mother"
   }
   ```
 
