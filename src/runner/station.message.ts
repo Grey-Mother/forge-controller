@@ -1,4 +1,5 @@
 import { AGENT_TYPE_RULE, isAgentType } from '../integrations/k8s/k8s.template';
+import { WorkerJob } from '../helpers/constants';
 import { z } from 'zod';
 
 /**
@@ -42,9 +43,20 @@ const stationRequestedSchema = z.object({
   attempt: z.number().int().nonnegative().max(1000),
   // Empty on a plan run of a ticket without any: its plan is what names them.
   repositories: z.array(repository),
+  // NOTE: only a run on its creator's plan has one; it is a secret, so no log or error may print it.
+  run_code: z
+    .string()
+    .regex(WorkerJob.RUN_CODE_PATTERN, `must be ${WorkerJob.RUN_CODE_RULE}`)
+    .optional(),
 });
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
+
+export function isOnAiPlan({ run_code: runCode }: StationRequested): boolean {
+  const onPlan: boolean = runCode !== undefined;
+
+  return onPlan;
+}
 
 // A station request is a few hundred bytes. Anything far bigger is dropped unparsed: zod reports
 // one issue per bad array element, so a 1 MB array of bad repositories would take hundreds of MB.
@@ -58,9 +70,9 @@ const MAX_DETAIL_ISSUES = 10;
 export const MALFORMED_REASONS = ['empty', 'too_large', 'json', 'schema'] as const;
 type MalformedReason = (typeof MALFORMED_REASONS)[number];
 
-type StationParseResult =
-  | { success: true; data: StationRequested }
-  | { success: false; reason: MalformedReason; detail: string };
+export type StationParseFailure = { success: false; reason: MalformedReason; detail: string };
+
+export type StationParseResult = { success: true; data: StationRequested } | StationParseFailure;
 
 export function parseStationRequested(value: Buffer | null): StationParseResult {
   if (!value?.length) return { success: false, reason: 'empty', detail: 'message has no value' };

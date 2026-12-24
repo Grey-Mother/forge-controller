@@ -1,3 +1,5 @@
+import type { Client } from '../helpers/graceful-shutdown';
+import type { StationRequested } from './station.message';
 import type { BudgetCheck } from './budget-check';
 import type { TicketCheck } from './ticket-check';
 import type { JobCreator } from './job-creator';
@@ -36,6 +38,16 @@ export interface StationFlowDeps {
   retryIntervalMs: number;
   sleepFn?: Sleep;
 }
+
+export interface StationConsumerRole {
+  name: string;
+  takes: (message: StationRequested) => boolean;
+  // NOTE: every group reads every message, so only one may count a malformed one.
+  reportsMalformed: boolean;
+  fromBeginning: boolean;
+}
+
+export type StationConsumer = { run(): Promise<void> } & Client;
 
 export interface StationJobLog {
   job: string;

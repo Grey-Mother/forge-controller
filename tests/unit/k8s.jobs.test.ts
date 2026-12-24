@@ -1,6 +1,7 @@
 import { ApiException, BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { isJobRunning, labelKeys } from '../../src/integrations/k8s/k8s.labels';
+import { TemplateValues } from '../../src/integrations/k8s/k8s.template';
 import { ConflictError } from '../../src/helpers/errors';
 import { vi } from 'vitest';
 
@@ -278,7 +279,13 @@ describe('JobsRepository', function () {
         REQUEST_TIMEOUT_MS,
         readTemplate,
       );
-      const template = { runId: 'run-1', agentType: 'plan', model: 'm', ticketId: 't-1' };
+      const template: TemplateValues = {
+        runId: 'run-1',
+        agentType: 'plan',
+        model: 'm',
+        ticketId: 't-1',
+        runCode: '',
+      };
 
       repository.buildWorkerJob({ name: 'a', template, ttlSecondsAfterFinished: 60 });
       repository.buildWorkerJob({ name: 'b', image: 'busybox', ttlSecondsAfterFinished: 60 });

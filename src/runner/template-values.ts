@@ -1,12 +1,18 @@
 import { TemplateValues } from '../integrations/k8s/k8s.template';
 import { StationRequested } from './station.message';
+import { Common } from '../helpers/constants';
 
 /**
  * The values a station request fills into the worker Job template. A request names no model, so
  * the caller gives one: the template's default (readDefaultModel).
  */
 export function templateValuesFor(
-  { run_id: runId, ticket_id: ticketId, agent_type: agentType }: StationRequested,
+  {
+    run_id: runId,
+    ticket_id: ticketId,
+    agent_type: agentType,
+    run_code: runCode = Common.EMPTY_STRING,
+  }: StationRequested,
   model: string,
 ): TemplateValues {
   const values: TemplateValues = {
@@ -16,6 +22,7 @@ export function templateValuesFor(
     model,
     // The ticket's id, not its key: the agent asks forge-api for its run by this id.
     ticketId,
+    runCode,
   };
 
   return values;

@@ -63,13 +63,14 @@ Kubernetes is the count, so the controller keeps no state.
   the session timeout. `signal` stops it on shutdown.
 
 The station flow (`src/runner/station.flow.ts`) runs: ticket check, budget check (when
-`RUNNER_BUDGET_CHECK_ENABLED` is on), capacity wait, create the Job, commit. The offset is committed only after the Job exists: created, or already there for the same
+`RUNNER_BUDGET_CHECK_ENABLED` is on, and never for a run on a plan), capacity wait, create the Job, commit. The offset is committed only after the Job exists: created, or already there for the same
 run (AlreadyExists). A crash or rebalance before the commit redelivers the message; its create hits
 AlreadyExists and commits, so a run never gets a second worker. While the flow waits, the consumer
 heartbeats on its own timer, so no heartbeat is passed to the gate.
 
-`max_workers` is a soft limit: replicas do not coordinate, so the count can briefly go
-over by up to one Job per replica (each replica handles one message at a time).
+`max_workers` is a soft limit. Each replica runs two [consumers](#station-consumer), one message at a
+time each, and no two consumers coordinate. When they all check at the same time, the count can
+briefly go over by one Job with one replica, and by two more for each other replica.
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
 are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails, `forge_api` when
@@ -84,7 +85,7 @@ Every worker Job starts from a Job manifest (a `batch/v1` Job): containers, reso
 nodeSelector, tolerations, volumes and so on go there. In Grey-Mother it is the template the
 [agent](https://github.com/Grey-Mother/agent) chart publishes, and its
 [docs/job-template.md](https://github.com/Grey-Mother/agent/blob/main/docs/job-template.md) is the
-contract. The template describes the whole pod and leaves four text placeholders for the run. The
+contract. The template describes the whole pod and leaves five text placeholders for the run. The
 controller fills them from the `station.requested` message:
 
 | Placeholder      | Filled with                                                                                                 |
@@ -93,6 +94,7 @@ controller fills them from the `station.requested` message:
 | `__AGENT_TYPE__` | The message's `agent_type` (`plan`, `code`, `review`...).                                                   |
 | `__TICKET_ID__`  | The message's `ticket_id`: the ticket's id in forge-api, not its key.                                       |
 | `__MODEL__`      | The key `default-model` of the template's ConfigMap, a file next to the template. A message names no model. |
+| `__RUN_CODE__`   | The message's `run_code`, which only a run on its creator's AI plan has. Empty for a LiteLLM run.           |
 
 Each value the template uses is checked before it is pasted in, so none can change the structure
 of the Job. The check is the contract's pattern, narrowed to what Kubernetes accepts where the
@@ -102,6 +104,11 @@ or number that YAML reads as something other than text (`true`, `null`, `123`), 
 writes them without quotes. A value that fails the check fails that Job's creation. A value for a
 placeholder the template does not have is not checked, so a template without placeholders is used
 as it is, and a template without `__MODEL__` needs no `default-model`.
+
+The run code is the exception: a message with a `run_code` and a template without `__RUN_CODE__`
+fail the Job's creation, so a run on a plan cannot spend on LiteLLM unnoticed. The message is not
+committed, and starts once the template has the placeholder. A LiteLLM run still works with such a
+template. The debug route always fills the run code in empty.
 
 A placeholder the controller does not know stops it at startup, and fails the Job's creation if
 the template is edited to have one later.
@@ -165,7 +172,7 @@ Concurrency step 3 (Create) from the design: one worker Job per run, safe to rep
 - `src/runner/job-creator.ts`: `JobCreator.createForStation(message)` takes a parsed
   `station.requested` message and rejects a run id that is not a UUID (`BadRequestError`). It then
   builds the worker Job from the Job template, filling its placeholders with `templateValuesFor`
-  (run id, agent type, ticket id, and the template's `default-model`, read for every Job). It adds
+  (run id, agent type, ticket id, run code, and the template's `default-model`, read for every Job). It adds
   the `<prefix>/run-id` label on the Job and pod and sets `activeDeadlineSeconds` from its config,
   so a pod that never starts fails instead of holding a worker slot. It sets nothing on a `worker`
   container: the agent's template has none, and its own `prepare` and `agent` containers read the
@@ -223,6 +230,8 @@ off unless `RUNNER_BUDGET_CHECK_ENABLED` is `true` (chart: `runner.budgetCheckEn
   and starts again from the ticket check, so a ticket deleted meanwhile is dropped. Nothing is
   created or committed while it waits; the consumer heartbeats for the whole flow. On `true` it goes
   on to the capacity wait. With the flag off, the flow skips the check.
+- A run on its creator's AI plan (a message with a `run_code`) is never asked about: the budget
+  counts LiteLLM cost only. The ticket check and the capacity wait still apply.
 
 Metrics: `forge_runner_waiting{blocked_by="budget"}` (how many requests are sleeping on the budget;
 the ticket re-check is not counted under it).
@@ -231,17 +240,30 @@ the ticket re-check is not counted under it).
 
 `src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. It is off unless
 `RUNNER_STATION_CONSUMER_ENABLED` is `true` (chart: `runner.stationConsumerEnabled`, default
-`false`). When on, at boot it subscribes to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off and
-handles one message at a time. An offset is committed only when the flow says the message is done.
-A new consumer group (first deploy, a new group id, a CI branch's own group) starts at the end of
-the topic, so it does not replay old requests; requests sent before its first join are not
-processed. A group with a committed offset resumes from it.
+`false`). When on, at boot two consumers subscribe to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off, and
+each handles one message at a time. An offset is committed only when the flow says the message is done.
+A group with a committed offset resumes from it. In a new consumer group (first deploy, a new group
+id, a CI branch's own group), the LiteLLM consumer starts at the end of the topic, so it does not
+replay old requests; requests sent before its first join are not processed. The plan consumer starts
+at the beginning, so a restart before its first commit loses no run. A run that has already ended is
+then asked for again: its worker stops when forge says so, before it calls a model.
+
+Each consumer has its own group, so a LiteLLM run that waits for budget does not hold up a run on a
+plan. Both groups read every message, and each commits the other's without acting on it:
+
+| Group                                          | Starts                                      | Malformed messages |
+| ---------------------------------------------- | ------------------------------------------- | ------------------ |
+| `<KAFKA_BASE_GROUP_ID>.station-requested`      | LiteLLM runs: messages without a `run_code` | Counted and logged |
+| `<KAFKA_BASE_GROUP_ID>.station-requested-plan` | Runs on a plan: messages with a `run_code`  | Committed silently |
+
+Consumer lag alerts must cover both groups. Deploy this version before forge-api's
+`AI_CREDENTIALS_KEY` is set: an older version would start runs on a plan without their code.
 
 - The message is parsed with `src/runner/station.message.ts`: a JSON object with `run_id` and
   `ticket_id` (UUIDs), `ticket_key` and `station` (1 to 63 letters, digits, `.`, `_` or `-`,
   starting with a letter or digit), `agent_type` (what the template's `__AGENT_TYPE__` takes, see
   [Worker Job template](#worker-job-template); forge-api sends `plan`, `code` or `review`),
-  `attempt` (an integer from 0 to 1000) and `repositories` (an array of `owner/repo`, empty until the ticket is planned). Other fields are ignored. The ticket
+  `attempt` (an integer from 0 to 1000) and `repositories` (an array of `owner/repo`, empty until the ticket is planned). `run_code` (64 lower-case hex characters) is optional: only a run on its creator's AI plan has one. It is a secret, and is never logged. Other fields are ignored. The ticket
   check looks the ticket up by `ticket_id`; `ticket_key` is logged. Example:
 
   ```json
@@ -257,11 +279,11 @@ processed. A group with a committed offset resumes from it.
   ```
 
 - Malformed (no value, over 64 KiB, not JSON, or not that shape): logged, counted in
-  `forge_runner_messages_malformed_total{reason}` (`empty`, `too_large`, `json`, `schema`) and
-  committed. It can never succeed. The schema is not confirmed with the producer yet: confirm it
+  `forge_runner_messages_malformed_total{reason}` (`empty`, `too_large`, `json`, `schema`) by the
+  `station-requested` group only, and committed by both. It can never succeed. The schema is not confirmed with the producer yet: confirm it
   before turning the consumer on, and alert on any increase of
   `forge_runner_messages_malformed_total{reason="schema"}`, since a mismatch drops every message.
-- Valid: handed to the flow once a heartbeat confirms this replica still holds the partition. While
+- Valid, and this group's: handed to the flow once a heartbeat confirms this replica still holds the partition. While
   the flow waits, the consumer calls kafkajs's heartbeat every third of
   `KAFKA_IDLE_HEARTBEAT_INTERVAL` (kafkajs sends one about once an interval), so the group does not
   hand the partition to another replica. The offset is committed after the flow resolves, if the
@@ -281,7 +303,7 @@ processed. A group with a committed offset resumes from it.
 
 The flow wired at boot (`src/runner/station.flow.ts`) is described in [Concurrency](#concurrency).
 A missing or invalid ticket is committed with no Job. A found ticket waits for budget (when the
-budget check is on), then for capacity, then its Job is created and the message committed. A failed create is not committed and is retried.
+budget check is on and the run is not on a plan), then for capacity, then its Job is created and the message committed. A failed create is not committed and is retried.
 
 ## Environment variables
 

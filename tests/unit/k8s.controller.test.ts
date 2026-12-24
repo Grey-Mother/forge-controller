@@ -64,7 +64,13 @@ describe('K8sController', function () {
       name: 'fac-1-build-1',
       image: 'busybox:1.37',
       // What the request leaves out: the Job's name is the run id, the model is the template's.
-      template: { runId: 'fac-1-build-1', agentType: '', model: 'default-model', ticketId: '' },
+      template: {
+        runId: 'fac-1-build-1',
+        agentType: '',
+        model: 'default-model',
+        ticketId: '',
+        runCode: '',
+      },
       ttlSecondsAfterFinished: 3600,
     });
     expect(ctx.status).toBe(HttpStatusCodes.CREATED);
@@ -90,6 +96,7 @@ describe('K8sController', function () {
         agentType: 'plan',
         model: 'anthropic/claude-opus-5-5',
         ticketId,
+        runCode: '',
       },
       ttlSecondsAfterFinished: 3600,
     });
@@ -279,6 +286,7 @@ describe("K8sController with the agent chart's template", function () {
     });
     expect(agent.map(({ name }) => name)).toEqual(['agent']);
     expect(agent[0].env).toContainEqual({ name: 'LLM_MODEL', value: 'test-model' });
+    expect(agent[0].env).toContainEqual({ name: 'RUN_CODE', value: '' });
   });
 
   it('should answer 400 when the request leaves out the agent type', async function () {

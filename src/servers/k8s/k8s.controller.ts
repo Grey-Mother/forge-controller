@@ -15,6 +15,7 @@ import { TemplateValueError, TemplateValues } from '../../integrations/k8s/k8s.t
 import { BadRequestError, NotFoundError, TooManyRequestsError } from '../../helpers/errors';
 import { CapacityDecision, CapacityGate } from '../../runner/capacity';
 import { parseInput } from '../../helpers/validation';
+import { Common } from '../../helpers/constants';
 import { V1Job, V1Pod } from '@kubernetes/client-node';
 import HttpStatusCodes from 'http-status-codes';
 import { Context } from 'koa';
@@ -25,6 +26,8 @@ const REQUEST_FIELDS: Record<keyof TemplateValues, string> = {
   agentType: 'agentType',
   model: 'model',
   ticketId: 'ticketId',
+  // NOTE: not a request field; createJob always fills it empty, so it cannot fail.
+  runCode: 'runCode',
 };
 
 /**
@@ -77,6 +80,7 @@ export class K8sController {
       agentType: agentType ?? '',
       model: model ?? this.defaultModel(),
       ticketId: ticketId ?? '',
+      runCode: Common.EMPTY_STRING,
     };
     // Built before the capacity check, so a request that can never work is a 400, not a 429.
     const body: V1Job = this.buildJob({

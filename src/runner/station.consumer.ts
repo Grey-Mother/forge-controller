@@ -5,13 +5,32 @@ import {
   isRejoinError,
 } from '../integrations/kafka/kafka.consumer';
 import { abortReason } from '../helpers/abort';
-import { Client } from '../helpers/graceful-shutdown';
 import { flowFailuresCounter, messagesMalformedCounter } from './runner.metrics';
-import { MALFORMED_REASONS, parseStationRequested, StationRequested } from './station.message';
+import { StationParseFailure, MALFORMED_REASONS, isOnAiPlan } from './station.message';
+import { parseStationRequested, StationParseResult } from './station.message';
+import { StationConsumerRole, StationConsumer } from './runner.types';
+import { StationConsumers } from '../helpers/constants';
+import { StationRequested } from './station.message';
 import { logger } from '../helpers/logger';
 
 // Every reason exported at 0 from the start, so an alert on increase() sees the first drop.
 for (const reason of MALFORMED_REASONS) messagesMalformedCounter.inc({ reason }, 0);
+
+// NOTE: two groups, so a LiteLLM run that waits for budget does not hold up a run on a plan.
+export const GATEWAY_ROLE: StationConsumerRole = {
+  name: StationConsumers.GATEWAY,
+  takes: (message: StationRequested): boolean => !isOnAiPlan(message),
+  reportsMalformed: true,
+  fromBeginning: false,
+};
+
+export const PLAN_ROLE: StationConsumerRole = {
+  name: StationConsumers.PLAN,
+  takes: isOnAiPlan,
+  reportsMalformed: false,
+  // NOTE: from the end, a restart before the first commit would skip runs; an ended run read again just stops
+  fromBeginning: true,
+};
 
 export interface FlowContext {
   // The message's topic-partition-offset; sent to forge-api as X-Request-Id and logged.
@@ -36,11 +55,15 @@ export interface GroupMembership {
   isAssigned(topic: string, partition: number): boolean;
 }
 
-interface StationHandlerConfig {
+interface HeartbeatConfig {
   // KAFKA_IDLE_HEARTBEAT_INTERVAL: the rate kafkajs sends heartbeats at.
   heartbeatIntervalMs: number;
   // KAFKA_SESSION_TIMEOUT: with no heartbeat for this long, the broker has evicted this member.
   sessionTimeoutMs: number;
+}
+
+interface StationHandlerConfig extends HeartbeatConfig {
+  role: StationConsumerRole;
 }
 
 // kafkajs drops a heartbeat() that comes before heartbeatIntervalMs has passed since the last one
@@ -64,7 +87,7 @@ export interface HeartbeatTiming {
 export function heartbeatTiming({
   heartbeatIntervalMs,
   sessionTimeoutMs,
-}: StationHandlerConfig): HeartbeatTiming {
+}: HeartbeatConfig): HeartbeatTiming {
   const tickMs: number = Math.max(MIN_TICK_MS, Math.floor(heartbeatIntervalMs / 3));
   const lostAfterMs: number = sessionTimeoutMs - 2 * tickMs;
 
@@ -129,7 +152,8 @@ export class StationFlowError extends Error {
 /**
  * Step 1 (Take) of the Runner Controller flows. Messages arrive one at a time with autoCommit off.
  *
- * - Malformed: logged, counted and committed; it can never succeed.
+ * - Malformed: committed, as it can never succeed. Logged and counted by one group only.
+ * - Another group's: committed, and nothing else.
  * - Valid: handed to the flow while a heartbeat keeps the group membership alive. The offset is
  *   committed only after the flow resolves, and only while this member still holds the partition.
  * - The flow rejects, or is stopped by shutdown or a lost partition: nothing is committed and an
@@ -139,6 +163,7 @@ export class StationFlowError extends Error {
 export class StationRequestedHandler {
   private readonly stopping: AbortController = new AbortController();
   private readonly timing: HeartbeatTiming;
+  private readonly role: StationConsumerRole;
 
   constructor(
     private readonly flow: StationFlow,
@@ -147,6 +172,7 @@ export class StationRequestedHandler {
     private readonly group: GroupMembership,
   ) {
     this.timing = heartbeatTiming(config);
+    this.role = config.role;
   }
 
   // Stops the in-flight flow on shutdown, so the consumer can disconnect without committing it.
@@ -154,23 +180,47 @@ export class StationRequestedHandler {
     this.stopping.abort(new ConsumerStoppingError('consumer is shutting down'));
   }
 
+  // NOTE: undefined for a message this group only commits: malformed, or another group's.
+  private ownRequest({
+    topic,
+    partition,
+    message,
+  }: EachMessagePayload): StationRequested | undefined {
+    const parsed: StationParseResult = parseStationRequested(message.value);
+
+    if (parsed.success) {
+      const own: StationRequested | undefined = this.role.takes(parsed.data)
+        ? parsed.data
+        : undefined;
+
+      return own;
+    }
+
+    if (this.role.reportsMalformed) {
+      const { reason, detail }: StationParseFailure = parsed;
+
+      messagesMalformedCounter.inc({ reason });
+      logger.error(
+        { topic, partition, offset: message.offset, reason, detail },
+        'Malformed station.requested message; dropping it',
+      );
+    }
+
+    return undefined;
+  }
+
   async handle(payload: EachMessagePayload): Promise<void> {
     const { topic, partition, message } = payload;
     const log = { topic, partition, offset: message.offset };
-    const parsed = parseStationRequested(message.value);
+    const request: StationRequested | undefined = this.ownRequest(payload);
 
-    if (!parsed.success) {
-      messagesMalformedCounter.inc({ reason: parsed.reason });
-      logger.error(
-        { ...log, reason: parsed.reason, detail: parsed.detail },
-        'Malformed station.requested message; dropping it',
-      );
+    if (!request) {
       await this.commit(topic, partition, message.offset);
 
       return;
     }
 
-    const { run_id: runId, ticket_key: ticket, station, attempt } = parsed.data;
+    const { run_id: runId, ticket_key: ticket, station, attempt } = request;
     const requestId = `${topic}-${partition}-${message.offset}`;
     const { tickMs, lostAfterMs } = this.timing;
     let lastError: unknown;
@@ -263,7 +313,7 @@ export class StationRequestedHandler {
     }, tickMs);
 
     try {
-      await this.flow(parsed.data, { requestId, signal });
+      await this.flow(request, { requestId, signal });
     } catch (err) {
       if (signal.aborted) {
         logger.info(
@@ -315,25 +365,27 @@ interface StationConsumerOptions extends StationHandlerConfig {
   flow: StationFlow;
 }
 
-/** Builds the `station.requested` consumer: manual commits, one message at a time. */
+/** Builds a `station.requested` consumer: manual commits, one message at a time. */
 export function createStationConsumer({
   topic,
   flow,
   heartbeatIntervalMs,
   sessionTimeoutMs,
-}: StationConsumerOptions): { run(): Promise<void> } & Client {
+  role,
+}: StationConsumerOptions): StationConsumer {
   // The handler commits and reads the membership through the consumer, created right after it.
   const handler: StationRequestedHandler = new StationRequestedHandler(
     flow,
     (t, p, o) => consumer.commit(t, p, o),
-    { heartbeatIntervalMs, sessionTimeoutMs },
+    { heartbeatIntervalMs, sessionTimeoutMs, role },
     {
       msSinceHeartbeat: () => consumer.msSinceHeartbeat(),
       isAssigned: (t, p) => consumer.isAssigned(t, p),
     },
   );
   const consumer: EachMessageConsumer = new EachMessageConsumer({
-    name: 'station-requested',
+    name: role.name,
+    fromBeginning: role.fromBeginning,
     topics: [topic],
     autoCommit: false,
     processor: (payload: EachMessagePayload) => handler.handle(payload),

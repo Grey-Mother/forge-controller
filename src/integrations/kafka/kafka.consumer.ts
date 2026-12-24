@@ -51,6 +51,7 @@ export class EachMessageConsumer {
   private readonly producer: Producer;
   private readonly groupId: string;
   private readonly autoCommit: boolean;
+  private readonly fromBeginning: boolean;
   // Monotonic time of the last answered heartbeat or join; kafkajs emits HEARTBEAT only for a
   // heartbeat the broker answered, not for a heartbeat() call it skipped as too early.
   private lastHeartbeatAt: number = performance.now();
@@ -62,6 +63,7 @@ export class EachMessageConsumer {
     processor,
     groupId,
     autoCommit = true,
+    fromBeginning = false,
   }: {
     name: string;
     topics: string[];
@@ -69,12 +71,15 @@ export class EachMessageConsumer {
     groupId?: string;
     // false: nothing is committed unless the processor calls commit().
     autoCommit?: boolean;
+    // Where a group with no committed offset starts: true reads the whole topic, false only what comes next.
+    fromBeginning?: boolean;
   }) {
     this.name = name;
     this.topics = topics;
     this.processor = processor;
     this.groupId = groupId ?? `${env.KAFKA_BASE_GROUP_ID}.${this.name}`;
     this.autoCommit = autoCommit;
+    this.fromBeginning = fromBeginning;
 
     const { consumer, producer } = this.getConsumerProducer();
 
@@ -90,7 +95,7 @@ export class EachMessageConsumer {
       await this.consumer.connect();
       await this.consumer.subscribe({
         topics: this.topics,
-        fromBeginning: false,
+        fromBeginning: this.fromBeginning,
       });
 
       /*

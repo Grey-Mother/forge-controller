@@ -1,6 +1,7 @@
+import { loadJobTemplate, TemplateValues } from '../../src/integrations/k8s/k8s.template';
 import { templateValuesFor } from '../../src/runner/template-values';
-import { loadJobTemplate } from '../../src/integrations/k8s/k8s.template';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
+import { StationRequested } from '../../src/runner/station.message';
 import { BatchV1Api, V1EnvVar } from '@kubernetes/client-node';
 import { join } from 'path';
 
@@ -25,6 +26,21 @@ describe('templateValuesFor', function () {
       agentType: 'plan',
       model: 'claude-opus-5-5',
       ticketId: '1ada0b4d-bd28-4587-92ac-ac08892f5c19',
+      runCode: '',
+    });
+  });
+
+  it('should take the run code of a run on a plan', function () {
+    const runCode: string = 'ab12'.repeat(16);
+    const planRequest: StationRequested = { ...request, run_code: runCode };
+    const values: TemplateValues = templateValuesFor(planRequest, 'claude-opus-5-5');
+
+    expect(values).toEqual({
+      runId: '01b4c53d-fcde-4937-b34e-a3cac43f9b52',
+      agentType: 'plan',
+      model: 'claude-opus-5-5',
+      ticketId: '1ada0b4d-bd28-4587-92ac-ac08892f5c19',
+      runCode,
     });
   });
 
