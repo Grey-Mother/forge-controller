@@ -100,13 +100,23 @@ describe('JobCreator', function () {
     expect(result).toEqual({ name, created: true });
     expect(jobs.buildWorkerJob).toHaveBeenCalledWith({
       name,
-      template: { runId, agentType: 'code', model: MODEL, ticketId },
+      template: { runId, agentType: 'code', model: MODEL, ticketId, githubOrg: '' },
       labels: { 'forge/run-id': runId },
       ttlSecondsAfterFinished: TTL_SECONDS,
       activeDeadlineSeconds: DEADLINE_SECONDS,
     });
 
     expect(jobs.create).toHaveBeenCalledWith({ metadata: { name } });
+  });
+
+  it("should fill the template with the message's organization, in lower case", async function () {
+    await creator.createForStation({ ...message, organization: 'Grey-Mother' });
+
+    expect(jobs.buildWorkerJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        template: { runId, agentType: 'code', model: MODEL, ticketId, githubOrg: 'grey-mother' },
+      }),
+    );
   });
 
   it('should count an existing Job as created, so a redelivery starts no second worker', async function () {

@@ -278,7 +278,13 @@ describe('JobsRepository', function () {
         REQUEST_TIMEOUT_MS,
         readTemplate,
       );
-      const template = { runId: 'run-1', agentType: 'plan', model: 'm', ticketId: 't-1' };
+      const template = {
+        runId: 'run-1',
+        agentType: 'plan',
+        model: 'm',
+        ticketId: 't-1',
+        githubOrg: 'grey-mother',
+      };
 
       repository.buildWorkerJob({ name: 'a', template, ttlSecondsAfterFinished: 60 });
       repository.buildWorkerJob({ name: 'b', image: 'busybox', ttlSecondsAfterFinished: 60 });

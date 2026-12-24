@@ -64,7 +64,13 @@ describe('K8sController', function () {
       name: 'fac-1-build-1',
       image: 'busybox:1.37',
       // What the request leaves out: the Job's name is the run id, the model is the template's.
-      template: { runId: 'fac-1-build-1', agentType: '', model: 'default-model', ticketId: '' },
+      template: {
+        runId: 'fac-1-build-1',
+        agentType: '',
+        model: 'default-model',
+        ticketId: '',
+        githubOrg: '',
+      },
       ttlSecondsAfterFinished: 3600,
     });
     expect(ctx.status).toBe(HttpStatusCodes.CREATED);
@@ -78,7 +84,13 @@ describe('K8sController', function () {
     jobs.countRunning.mockResolvedValue(0);
     const ticketId: string = '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07';
     const ctx = context({
-      body: { name: 'run-1', agentType: 'plan', model: 'anthropic/claude-opus-5-5', ticketId },
+      body: {
+        name: 'run-1',
+        agentType: 'plan',
+        model: 'anthropic/claude-opus-5-5',
+        ticketId,
+        githubOrg: 'grey-mother',
+      },
     });
 
     await controller.createJob(ctx);
@@ -90,6 +102,7 @@ describe('K8sController', function () {
         agentType: 'plan',
         model: 'anthropic/claude-opus-5-5',
         ticketId,
+        githubOrg: 'grey-mother',
       },
       ttlSecondsAfterFinished: 3600,
     });

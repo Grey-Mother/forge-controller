@@ -25,6 +25,7 @@ const REQUEST_FIELDS: Record<keyof TemplateValues, string> = {
   agentType: 'agentType',
   model: 'model',
   ticketId: 'ticketId',
+  githubOrg: 'githubOrg',
 };
 
 /**
@@ -70,13 +71,17 @@ export class K8sController {
   }
 
   async createJob(ctx: Context): Promise<void> {
-    const { agentType, model, ticketId, ...input } = parseInput(createJobSchema, ctx.request.body);
+    const { agentType, model, ticketId, githubOrg, ...input } = parseInput(
+      createJobSchema,
+      ctx.request.body,
+    );
     const template: TemplateValues = {
       // The agent's contract: the run id is the Job's name.
       runId: input.name,
       agentType: agentType ?? '',
       model: model ?? this.defaultModel(),
       ticketId: ticketId ?? '',
+      githubOrg: githubOrg ?? '',
     };
     // Built before the capacity check, so a request that can never work is a 400, not a 429.
     const body: V1Job = this.buildJob({

@@ -1,10 +1,16 @@
-import { AGENT_TYPE_RULE, isAgentType } from '../integrations/k8s/k8s.template';
+import {
+  AGENT_TYPE_RULE,
+  GITHUB_ORG_RULE,
+  isAgentType,
+  isGithubOrg,
+} from '../integrations/k8s/k8s.template';
 import { z } from 'zod';
 
 /**
  * A `station.requested` message: run `station` for the ticket `ticket_id` (`ticket_key`, e.g. `GM-42`), across
  * `repositories` (`owner/repo`, none before the ticket is planned). `run_id` names this run; `attempt` tells retries of the same
- * station apart; `agent_type` says which agent does the work. Field names match the wire. Extra fields are ignored, so producers can add some
+ * station apart; `agent_type` says which agent does the work; `organization` names the GitHub organization the ticket belongs to.
+ * Field names match the wire. Extra fields are ignored, so producers can add some
  * without breaking the runner.
  */
 // Any 8-4-4-4-12 hex id, like forge-api's `format: uuid`. z.uuid() also checks the RFC version and
@@ -28,6 +34,12 @@ const key = z
   .max(63)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "must be letters, digits, '.', '_' or '-'");
 
+// A GitHub login means the same in either case, so capitals are taken here and lowered before the
+// value fills __GITHUB_ORG__; the rest is that placeholder's own rule.
+const organization = z
+  .string()
+  .refine((login) => isGithubOrg(login.toLowerCase()), `must be ${GITHUB_ORG_RULE}, in any case`);
+
 const stationRequestedSchema = z.object({
   run_id: uuid,
   ticket_id: uuid,
@@ -42,6 +54,10 @@ const stationRequestedSchema = z.object({
   attempt: z.number().int().nonnegative().max(1000),
   // Empty on a plan run of a ticket without any: its plan is what names them.
   repositories: z.array(repository),
+  // The ticket's GitHub organization. It picks the organization's own Secrets and ConfigMaps in
+  // the worker Job, through __GITHUB_ORG__. Optional: a forge-api that works with one organization
+  // sends none, and its template has no such placeholder.
+  organization: organization.optional(),
 });
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;

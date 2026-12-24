@@ -4,8 +4,8 @@ import { dirname, join } from 'path';
 
 /**
  * What a run fills into the Job template. The template belongs to the agent project, which
- * publishes it with four text placeholders (its docs/job-template.md is the contract):
- * __RUN_ID__, __AGENT_TYPE__, __MODEL__ and __TICKET_ID__.
+ * publishes it with five text placeholders (its docs/job-template.md is the contract):
+ * __RUN_ID__, __AGENT_TYPE__, __MODEL__, __TICKET_ID__ and __GITHUB_ORG__.
  */
 export interface TemplateValues {
   runId: string;
@@ -13,6 +13,9 @@ export interface TemplateValues {
   model: string;
   // The ticket's id as forge-api knows it (a UUID), not its key. Empty for a run without a ticket.
   ticketId: string;
+  // The GitHub organization the run's ticket belongs to: its login in lower case. Empty for a run
+  // whose request names none, which then fills only a template without __GITHUB_ORG__.
+  githubOrg: string;
 }
 
 interface Placeholder {
@@ -48,9 +51,23 @@ const AGENT_TYPE: Placeholder = {
   plain: true,
 };
 
+const GITHUB_ORG: Placeholder = {
+  token: '__GITHUB_ORG__',
+  value: 'githubOrg',
+  // A GitHub login in lower case, at most 39 characters. It names the organization's own Secrets
+  // and ConfigMaps after a prefix the template fixes (github-app-<org>), so a run can mount no
+  // other. Not empty: a name that ends with the prefix's dash would be no organization's.
+  // Not plain: 123 and true are logins GitHub allows, so the template quotes it where it stands
+  // alone.
+  pattern: /^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$/,
+  allowed:
+    'a GitHub login in lower case: letters, digits and dashes, starting and ending with a letter or digit, at most 39 characters',
+};
+
 const PLACEHOLDERS: readonly Placeholder[] = [
   RUN_ID,
   AGENT_TYPE,
+  GITHUB_ORG,
   {
     token: '__MODEL__',
     value: 'model',
@@ -120,6 +137,13 @@ export const AGENT_TYPE_RULE: string = rule(AGENT_TYPE);
 
 export function isAgentType(value: string): boolean {
   return allows(AGENT_TYPE, value);
+}
+
+// What __GITHUB_ORG__ takes, for the station message's schema, as AGENT_TYPE_RULE is.
+export const GITHUB_ORG_RULE: string = rule(GITHUB_ORG);
+
+export function isGithubOrg(value: string): boolean {
+  return allows(GITHUB_ORG, value);
 }
 
 /**
