@@ -243,10 +243,9 @@ the ticket re-check is not counted under it).
 `false`). When on, at boot two consumers subscribe to `KAFKA_STATION_REQUESTED_TOPIC` (`forge.station.requested`) with autoCommit off, and
 each handles one message at a time. An offset is committed only when the flow says the message is done.
 A group with a committed offset resumes from it. In a new consumer group (first deploy, a new group
-id, a CI branch's own group), the LiteLLM consumer starts at the end of the topic, so it does not
-replay old requests; requests sent before its first join are not processed. The plan consumer starts
-at the beginning, so a restart before its first commit loses no run. A run that has already ended is
-then asked for again: its worker stops when forge says so, before it calls a model.
+id, a CI branch's own group), both consumers start at the end of the topic, so they do not replay old
+requests; requests sent before the first join are not processed. forge fails a run whose request was
+missed after its `RUN_REQUESTED_TIMEOUT`, and requests it again.
 
 Each consumer has its own group, so a LiteLLM run that waits for budget does not hold up a run on a
 plan. Both groups read every message, and each commits the other's without acting on it:

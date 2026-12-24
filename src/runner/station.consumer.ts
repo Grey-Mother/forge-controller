@@ -21,15 +21,12 @@ export const GATEWAY_ROLE: StationConsumerRole = {
   name: StationConsumers.GATEWAY,
   takes: (message: StationRequested): boolean => !isOnAiPlan(message),
   reportsMalformed: true,
-  fromBeginning: false,
 };
 
 export const PLAN_ROLE: StationConsumerRole = {
   name: StationConsumers.PLAN,
   takes: isOnAiPlan,
   reportsMalformed: false,
-  // NOTE: from the end, a restart before the first commit would skip runs; an ended run read again just stops
-  fromBeginning: true,
 };
 
 export interface FlowContext {
@@ -385,7 +382,6 @@ export function createStationConsumer({
   );
   const consumer: EachMessageConsumer = new EachMessageConsumer({
     name: role.name,
-    fromBeginning: role.fromBeginning,
     topics: [topic],
     autoCommit: false,
     processor: (payload: EachMessagePayload) => handler.handle(payload),

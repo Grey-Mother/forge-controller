@@ -44,7 +44,6 @@ export interface StationConsumerRole {
   takes: (message: StationRequested) => boolean;
   // NOTE: every group reads every message, so only one may count a malformed one.
   reportsMalformed: boolean;
-  fromBeginning: boolean;
 }
 
 export type StationConsumer = { run(): Promise<void> } & Client;

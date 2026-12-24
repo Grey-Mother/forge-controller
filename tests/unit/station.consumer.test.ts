@@ -618,16 +618,14 @@ describe('createStationConsumer', function () {
     {
       role: Consumer.GATEWAY_ROLE,
       groupId: 'forge-controller-test.station-requested',
-      fromBeginning: false,
     },
     {
       role: Consumer.PLAN_ROLE,
       groupId: 'forge-controller-test.station-requested-plan',
-      fromBeginning: true,
     },
   ])(
-    'should read the topic in the group $groupId, from its beginning: $fromBeginning',
-    async function ({ role, groupId, fromBeginning }) {
+    'should read the topic in the group $groupId, without replaying old requests',
+    async function ({ role, groupId }) {
       const group: unknown = expect.objectContaining({ groupId });
 
       const consumer: StationConsumer = Consumer.createStationConsumer({
@@ -642,7 +640,7 @@ describe('createStationConsumer', function () {
       expect(kafka.consumerConfig).toHaveBeenCalledExactlyOnceWith(group);
       expect(kafka.consumer.subscribe).toHaveBeenCalledExactlyOnceWith({
         topics: [TOPIC],
-        fromBeginning,
+        fromBeginning: false,
       });
     },
   );
