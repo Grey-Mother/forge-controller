@@ -89,6 +89,7 @@ describe('JobCreator', function () {
       agent_type: 'code',
       attempt: 2,
       repositories: ['grey-mother/forge'],
+      organization: 'grey-mother',
     };
     request = { runId, ticket: 'FAC-123', station: 'build', attempt: 2 };
   });
@@ -100,7 +101,7 @@ describe('JobCreator', function () {
     expect(result).toEqual({ name, created: true });
     expect(jobs.buildWorkerJob).toHaveBeenCalledWith({
       name,
-      template: { runId, agentType: 'code', model: MODEL, ticketId, githubOrg: '' },
+      template: { runId, agentType: 'code', model: MODEL, ticketId, githubOrg: 'grey-mother' },
       labels: { 'forge/run-id': runId },
       ttlSecondsAfterFinished: TTL_SECONDS,
       activeDeadlineSeconds: DEADLINE_SECONDS,

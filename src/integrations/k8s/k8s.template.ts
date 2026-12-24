@@ -13,8 +13,8 @@ export interface TemplateValues {
   model: string;
   // The ticket's id as forge-api knows it (a UUID), not its key. Empty for a run without a ticket.
   ticketId: string;
-  // The GitHub organization the run's ticket belongs to: its login in lower case. Empty for a run
-  // whose request names none, which then fills only a template without __GITHUB_ORG__.
+  // The GitHub organization the run's ticket belongs to: its login in lower case. Empty only for a
+  // debug-route request that names none, which then fills only a template without __GITHUB_ORG__.
   githubOrg: string;
 }
 

@@ -110,9 +110,9 @@ the template writes it after a prefix it fixes, as in `secretName: github-app-__
 no message can name another Secret of the namespace. Its value is a GitHub login in lower case:
 letters, digits and dashes, starting and ending with a letter or digit, at most 39 characters. A
 login may be `123` or `true`, so a template that writes the placeholder alone must quote it. It is
-never empty: a message without `organization` fills only a template without the placeholder. Such
-a message fails its Job's creation once the template has the placeholder, and is retried, holding
-its partition. So forge-api must send `organization` before the template asks for it.
+never empty: a message without `organization` is malformed and dropped, whether or not the template
+has the placeholder (see [Station consumer](#station-consumer)). So forge-api must send
+`organization` with every request before this version of the controller is deployed.
 
 A placeholder the controller does not know stops it at startup, and fails the Job's creation if
 the template is edited to have one later.
@@ -252,9 +252,9 @@ processed. A group with a committed offset resumes from it.
   `ticket_id` (UUIDs), `ticket_key` and `station` (1 to 63 letters, digits, `.`, `_` or `-`,
   starting with a letter or digit), `agent_type` (what the template's `__AGENT_TYPE__` takes, see
   [Worker Job template](#worker-job-template); forge-api sends `plan`, `code` or `review`),
-  `attempt` (an integer from 0 to 1000) and `repositories` (an array of `owner/repo`, empty until the ticket is planned).
-  `organization` is optional: the login of the ticket's GitHub organization, in either case (what
-  the template's `__GITHUB_ORG__` takes once lowered). Other fields are ignored. The ticket
+  `attempt` (an integer from 0 to 1000), `repositories` (an array of `owner/repo`, empty until the ticket is planned)
+  and `organization` (the login of the ticket's GitHub organization, in either case: what the
+  template's `__GITHUB_ORG__` takes once lowered). All are required. Other fields are ignored. The ticket
   check looks the ticket up by `ticket_id`; `ticket_key` is logged. Example:
 
   ```json

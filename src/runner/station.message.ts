@@ -55,9 +55,9 @@ const stationRequestedSchema = z.object({
   // Empty on a plan run of a ticket without any: its plan is what names them.
   repositories: z.array(repository),
   // The ticket's GitHub organization. It picks the organization's own Secrets and ConfigMaps in
-  // the worker Job, through __GITHUB_ORG__. Optional: a forge-api that works with one organization
-  // sends none, and its template has no such placeholder.
-  organization: organization.optional(),
+  // the worker Job, through __GITHUB_ORG__. Required: a request without it could never fill a
+  // template that has the placeholder, so it is dropped here instead of retried forever.
+  organization,
 });
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;

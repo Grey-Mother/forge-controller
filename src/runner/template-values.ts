@@ -16,9 +16,8 @@ export function templateValuesFor(
     model,
     // The ticket's id, not its key: the agent asks forge-api for its run by this id.
     ticketId,
-    // Lower case, as the names of the organization's Secrets and ConfigMaps are. Empty when the
-    // request names none: a template with __GITHUB_ORG__ then cannot be filled.
-    githubOrg: organization?.toLowerCase() ?? '',
+    // Lower case, as the names of the organization's Secrets and ConfigMaps are.
+    githubOrg: organization.toLowerCase(),
   };
 
   return values;

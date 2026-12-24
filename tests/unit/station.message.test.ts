@@ -8,6 +8,7 @@ const valid = {
   agent_type: 'code',
   attempt: 1,
   repositories: ['grey-mother/forge', 'grey-mother/agent'],
+  organization: 'grey-mother',
 };
 const encode = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
 
@@ -136,6 +137,7 @@ describe('parseStationRequested', function () {
     ['a "." owner', { ...valid, repositories: ['./forge'] }],
     ['a ".." repo name', { ...valid, repositories: ['grey-mother/..'] }],
     ['a ticket_id with a wrong shape', { ...valid, ticket_id: '9b2e6c1d0a3f4c8b8e7d5f4a2b1c9d07' }],
+    ['a missing organization', without('organization')],
     ['an empty organization', { ...valid, organization: '' }],
     ['a null organization', { ...valid, organization: null }],
     ['a numeric organization', { ...valid, organization: 42 }],
