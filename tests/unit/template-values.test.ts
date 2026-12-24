@@ -15,6 +15,7 @@ const request = {
   agent_type: 'plan',
   attempt: 1,
   repositories: ['acme/orders'],
+  organization: 'acme',
 };
 
 describe('templateValuesFor', function () {
@@ -26,6 +27,7 @@ describe('templateValuesFor', function () {
       agentType: 'plan',
       model: 'claude-opus-5-5',
       ticketId: '1ada0b4d-bd28-4587-92ac-ac08892f5c19',
+      githubOrg: 'acme',
       runCode: '',
     });
   });
@@ -40,8 +42,18 @@ describe('templateValuesFor', function () {
       agentType: 'plan',
       model: 'claude-opus-5-5',
       ticketId: '1ada0b4d-bd28-4587-92ac-ac08892f5c19',
+      githubOrg: 'acme',
       runCode,
     });
+  });
+
+  it("should take the request's organization, in lower case", function () {
+    const values = templateValuesFor(
+      { ...request, organization: 'Grey-Mother' },
+      'claude-opus-5-5',
+    );
+
+    expect(values.githubOrg).toBe('grey-mother');
   });
 
   it("should build a Job from the agent chart's template that Kubernetes can run", function () {

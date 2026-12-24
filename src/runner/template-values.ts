@@ -11,6 +11,7 @@ export function templateValuesFor(
     run_id: runId,
     ticket_id: ticketId,
     agent_type: agentType,
+    organization,
     run_code: runCode = Common.EMPTY_STRING,
   }: StationRequested,
   model: string,
@@ -22,6 +23,8 @@ export function templateValuesFor(
     model,
     // The ticket's id, not its key: the agent asks forge-api for its run by this id.
     ticketId,
+    // Lower case, as the names of the organization's Secrets and ConfigMaps are.
+    githubOrg: organization.toLowerCase(),
     runCode,
   };
 

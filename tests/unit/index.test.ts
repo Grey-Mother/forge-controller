@@ -38,6 +38,8 @@ vi.mock('../../src/helpers/graceful-shutdown', () => ({ register, closeClients: 
 vi.mock('../../src/integrations/k8s/k8s.client', () => ({ K8sClient }));
 vi.mock('../../src/integrations/k8s/k8s.template', () => ({
   AGENT_TYPE_RULE: '',
+  GITHUB_ORG_RULE: '',
+  isGithubOrg: vi.fn(),
   isAgentType: vi.fn(),
   loadJobTemplate: vi.fn(),
   readDefaultModel: vi.fn(),

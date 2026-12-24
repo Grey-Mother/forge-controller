@@ -284,6 +284,7 @@ describe('JobsRepository', function () {
         agentType: 'plan',
         model: 'm',
         ticketId: 't-1',
+        githubOrg: 'grey-mother',
         runCode: '',
       };
 

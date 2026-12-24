@@ -313,6 +313,12 @@ components:
           type: string
           description: Fills the template's __TICKET_ID__. Default, empty (a run without a ticket).
           example: 9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07
+        githubOrg:
+          type: string
+          description: >-
+            Fills the template's __GITHUB_ORG__: a GitHub organization's login in lower case.
+            Needed when the template has that placeholder.
+          example: grey-mother
         image:
           type: string
           pattern: '^\S+$'

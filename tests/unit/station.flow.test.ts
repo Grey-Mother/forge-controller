@@ -75,6 +75,7 @@ describe('createStationFlow', function () {
       agent_type: 'code',
       attempt: 1,
       repositories: ['grey-mother/forge', 'grey-mother/agent'],
+      organization: 'grey-mother',
     };
 
     ticket = { id: ticketId, key: 'GM-42', title: 't', status: 'ready', repositories: [] };

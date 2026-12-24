@@ -69,6 +69,7 @@ describe('K8sController', function () {
         agentType: '',
         model: 'default-model',
         ticketId: '',
+        githubOrg: '',
         runCode: '',
       },
       ttlSecondsAfterFinished: 3600,
@@ -84,7 +85,13 @@ describe('K8sController', function () {
     jobs.countRunning.mockResolvedValue(0);
     const ticketId: string = '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07';
     const ctx = context({
-      body: { name: 'run-1', agentType: 'plan', model: 'anthropic/claude-opus-5-5', ticketId },
+      body: {
+        name: 'run-1',
+        agentType: 'plan',
+        model: 'anthropic/claude-opus-5-5',
+        ticketId,
+        githubOrg: 'grey-mother',
+      },
     });
 
     await controller.createJob(ctx);
@@ -96,6 +103,7 @@ describe('K8sController', function () {
         agentType: 'plan',
         model: 'anthropic/claude-opus-5-5',
         ticketId,
+        githubOrg: 'grey-mother',
         runCode: '',
       },
       ttlSecondsAfterFinished: 3600,

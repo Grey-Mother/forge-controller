@@ -69,11 +69,13 @@ export const createJobSchema = z
       .regex(/^\S+$/, 'must be a non-empty image reference without spaces')
       .optional(),
     // The values for the template's other placeholders: __AGENT_TYPE__, __MODEL__ (default: the
-    // template's default-model) and __TICKET_ID__ (default: empty). Each is checked against its
-    // placeholder's rule when the template has that placeholder, and is not used otherwise.
+    // template's default-model), __TICKET_ID__ (default: empty) and __GITHUB_ORG__ (no default: a
+    // template with that placeholder needs it). Each is checked against its placeholder's rule
+    // when the template has that placeholder, and is not used otherwise.
     agentType: z.string().optional(),
     model: z.string().optional(),
     ticketId: z.string().optional(),
+    githubOrg: z.string().optional(),
     // Non-empty: an empty array would replace the template's command/args with nothing.
     command: z.array(z.string()).min(1).optional(),
     args: z.array(z.string()).min(1).optional(),

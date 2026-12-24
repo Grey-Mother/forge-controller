@@ -56,6 +56,7 @@ const VALUES: TemplateValues = {
   agentType: 'code',
   model: 'anthropic/claude-opus-5-5',
   ticketId: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
+  githubOrg: 'grey-mother',
   runCode: '',
 };
 
@@ -64,10 +65,12 @@ describe('fillJobTemplate', function () {
 
   it('should replace every occurrence of the placeholders', function () {
     const text: string =
-      'a: __RUN_ID__\nb: __RUN_ID__-input\nc: __AGENT_TYPE__\nd: "__MODEL__"\ne: "__TICKET_ID__"\n';
+      'a: __RUN_ID__\nb: __RUN_ID__-input\nc: __AGENT_TYPE__\nd: "__MODEL__"\ne: "__TICKET_ID__"\n' +
+      'f: github-app-__GITHUB_ORG__\ng: agent-__AGENT_TYPE__-__GITHUB_ORG__\n';
 
     expect(fillJobTemplate(text, VALUES)).toBe(
-      `a: ${VALUES.runId}\nb: ${VALUES.runId}-input\nc: code\nd: "${VALUES.model}"\ne: "${VALUES.ticketId}"\n`,
+      `a: ${VALUES.runId}\nb: ${VALUES.runId}-input\nc: code\nd: "${VALUES.model}"\ne: "${VALUES.ticketId}"\n` +
+        'f: github-app-grey-mother\ng: agent-code-grey-mother\n',
     );
   });
 
@@ -79,7 +82,8 @@ describe('fillJobTemplate', function () {
     expect(fillJobTemplate('t: "__TICKET_ID__"', { ...VALUES, ticketId: '' })).toBe('t: ""');
   });
 
-  const ALL: string = 'a: __RUN_ID__\nb: __AGENT_TYPE__\nc: "__MODEL__"\nd: "__TICKET_ID__"\n';
+  const ALL: string =
+    'a: __RUN_ID__\nb: __AGENT_TYPE__\nc: "__MODEL__"\nd: "__TICKET_ID__"\ne: github-app-__GITHUB_ORG__\n';
 
   it.each<[string, Partial<TemplateValues>, string]>([
     ['a run id with a capital', { runId: 'Run-1' }, '__RUN_ID__'],
@@ -95,6 +99,13 @@ describe('fillJobTemplate', function () {
     ['an empty model', { model: '' }, '__MODEL__'],
     ['a model that closes its quotes', { model: 'm", name: "x' }, '__MODEL__'],
     ['a ticket id with a space', { ticketId: 'GM 42' }, '__TICKET_ID__'],
+    ['an empty organization', { githubOrg: '' }, '__GITHUB_ORG__'],
+    ['an organization with a capital', { githubOrg: 'Grey-Mother' }, '__GITHUB_ORG__'],
+    ['an organization that ends with a dash', { githubOrg: 'grey-' }, '__GITHUB_ORG__'],
+    ['an organization that starts with a dash', { githubOrg: '-grey' }, '__GITHUB_ORG__'],
+    ['an organization over 39 characters', { githubOrg: 'a'.repeat(40) }, '__GITHUB_ORG__'],
+    ['an organization with a dot', { githubOrg: 'grey.mother' }, '__GITHUB_ORG__'],
+    ['an organization that adds a YAML key', { githubOrg: 'grey\nx: y' }, '__GITHUB_ORG__'],
   ])('should reject %s', function (_name, bad, token) {
     expect(() => fillJobTemplate(ALL, { ...VALUES, ...bad })).toThrow(`Cannot fill ${token}`);
   });
@@ -109,12 +120,30 @@ describe('fillJobTemplate', function () {
     expect(`agent-${agentType}`).toHaveLength(63);
   });
 
+  it('should accept the longest login GitHub gives', function () {
+    const githubOrg: string = `${'a'.repeat(38)}1`;
+
+    expect(fillJobTemplate('s: github-app-__GITHUB_ORG__\n', { ...VALUES, githubOrg })).toBe(
+      `s: github-app-${githubOrg}\n`,
+    );
+  });
+
+  it.each(['123', 'true', 'null'])(
+    'should accept the login %s, which the template never writes alone',
+    function (githubOrg) {
+      expect(fillJobTemplate('s: github-app-__GITHUB_ORG__\n', { ...VALUES, githubOrg })).toBe(
+        `s: github-app-${githubOrg}\n`,
+      );
+    },
+  );
+
   it('should not check a value whose placeholder the template does not have', function () {
     const unused: TemplateValues = {
       runId: 'Bad Id',
       agentType: '',
       model: '',
       ticketId: 'x y',
+      githubOrg: 'Bad Org',
       runCode: '',
     };
 
@@ -222,6 +251,40 @@ describe("loadJobTemplate with a run's values", function () {
       TICKET_ID: VALUES.ticketId,
       LLM_MODEL: VALUES.model,
     });
+  });
+
+  it('should fill a template without __GITHUB_ORG__ for a run that names no organization', function () {
+    const template = loadJobTemplate(AGENT_TEMPLATE, { ...VALUES, githubOrg: '' });
+
+    expect(JSON.stringify(template)).not.toMatch(/__[A-Z_]+__/);
+  });
+
+  it("should name the organization's own Secret and ConfigMaps in a template that asks for them", function () {
+    const path: string = write(
+      'apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: __RUN_ID__\nspec:\n  template:\n    spec:\n' +
+        '      volumes:\n' +
+        '        - name: github-app\n          secret: { secretName: github-app-__GITHUB_ORG__ }\n' +
+        '        - name: org-config\n          configMap: { name: agent-__AGENT_TYPE__-__GITHUB_ORG__, optional: true }\n' +
+        '      containers:\n        - name: agent\n          image: agent:1\n' +
+        '          envFrom:\n            - secretRef: { name: agent-env-__GITHUB_ORG__, optional: true }\n',
+    );
+    const pod = loadJobTemplate(path, VALUES).spec?.template.spec;
+
+    expect(pod?.volumes?.[0].secret?.secretName).toBe('github-app-grey-mother');
+    expect(pod?.volumes?.[1].configMap?.name).toBe('agent-code-grey-mother');
+    expect(pod?.containers[0].envFrom?.[0].secretRef?.name).toBe('agent-env-grey-mother');
+  });
+
+  it('should not fill such a template for a run that names no organization', function () {
+    const path: string = write(
+      'apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: __RUN_ID__\nspec:\n  template:\n    spec:\n' +
+        '      volumes:\n        - name: github-app\n          secret: { secretName: github-app-__GITHUB_ORG__ }\n' +
+        '      containers: []\n',
+    );
+
+    expect(() => loadJobTemplate(path, { ...VALUES, githubOrg: '' })).toThrow(
+      'Cannot fill __GITHUB_ORG__',
+    );
   });
 
   it('should read the template as it is without values, placeholders included', function () {

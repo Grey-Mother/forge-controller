@@ -110,6 +110,7 @@ const valid = {
   agent_type: 'code',
   attempt: 1,
   repositories: ['grey-mother/forge', 'grey-mother/agent'],
+  organization: 'grey-mother',
 };
 
 function payload(value: unknown, heartbeat = vi.fn().mockResolvedValue(undefined)) {
