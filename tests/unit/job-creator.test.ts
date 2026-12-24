@@ -11,6 +11,7 @@ import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { JobCreator } from '../../src/runner/job-creator';
 import { BadRequestError, ConflictError } from '../../src/helpers/errors';
 import { jobName } from '../../src/runner/job-name';
+import { logger } from '../../src/helpers/logger';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID } from 'crypto';
 import { join } from 'path';
@@ -101,7 +102,14 @@ describe('JobCreator', function () {
     expect(result).toEqual({ name, created: true });
     expect(jobs.buildWorkerJob).toHaveBeenCalledWith({
       name,
-      template: { runId, agentType: 'code', model: MODEL, ticketId, githubOrg: 'grey-mother' },
+      template: {
+        runId,
+        agentType: 'code',
+        model: MODEL,
+        ticketId,
+        githubOrg: 'grey-mother',
+        runCode: '',
+      },
       labels: { 'forge/run-id': runId },
       ttlSecondsAfterFinished: TTL_SECONDS,
       activeDeadlineSeconds: DEADLINE_SECONDS,
@@ -115,7 +123,14 @@ describe('JobCreator', function () {
 
     expect(jobs.buildWorkerJob).toHaveBeenCalledWith(
       expect.objectContaining({
-        template: { runId, agentType: 'code', model: MODEL, ticketId, githubOrg: 'grey-mother' },
+        template: {
+          runId,
+          agentType: 'code',
+          model: MODEL,
+          ticketId,
+          githubOrg: 'grey-mother',
+          runCode: '',
+        },
       }),
     );
   });
@@ -276,7 +291,27 @@ describe('JobCreator', function () {
       expect(envValue(agentEnv, 'TICKET_ID')).toBe(ticketId);
       expect(envValue(agentEnv, 'LLM_MODEL')).toBe(MODEL);
       expect(envValue(prepareEnv, 'RUN_ID')).toBe(runId);
+      expect(envValue(agentEnv, 'RUN_CODE')).toBe('');
       expect(JSON.stringify(body)).not.toContain('__');
+    });
+
+    it('should give the run code of a plan run to the agent container only, and not log it', async function () {
+      const runCode: string = 'ab12'.repeat(16);
+      const conflict: ApiException<string> = apiError(HttpStatusCodes.CONFLICT);
+
+      createNamespacedJob.mockRejectedValue(conflict);
+      readNamespacedJob.mockResolvedValue({ metadata: { labels: { 'forge/run-id': runId } } });
+      await real.createForStation({ ...message, run_code: runCode });
+
+      const body: V1Job = createNamespacedJob.mock.calls[0][0].body;
+      const agentEnv: V1EnvVar[] | undefined = body.spec?.template.spec?.containers[0].env;
+      const places: number = JSON.stringify(body).split(runCode).length - 1;
+      const logged: string = JSON.stringify(vi.mocked(logger.info).mock.calls);
+
+      expect(envValue(agentEnv, 'RUN_CODE')).toBe(runCode);
+      expect(places).toBe(1);
+      expect(logged).toContain(runId);
+      expect(logged).not.toContain(runCode);
     });
 
     it('should create nothing when the template cannot be filled', async function () {

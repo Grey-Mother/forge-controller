@@ -1,6 +1,7 @@
 # The Job template of the agent chart 0.1.0 (the key job.yaml of its ConfigMap agent-job-template),
 # rendered with llm.defaultModel=test-model and forge.url=http://forge:3000. A copy for tests: the
-# controller must keep working with the template as the agent project publishes it.
+# controller must keep working with the template as the agent project publishes it. RUN_CODE is
+# newer than 0.1.0.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -95,6 +96,7 @@ spec:
             - { name: GIT_AUTHOR_EMAIL, value: "grey-mother-agent@users.noreply.github.com" }
             - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc:4000/v1" }
             - { name: LLM_MODEL, value: "__MODEL__" }
+            - { name: RUN_CODE, value: "__RUN_CODE__" }
             - name: LLM_API_KEY
               valueFrom: { secretKeyRef: { name: litellm-agent-key, key: LLM_API_KEY } }
             - { name: AGENT_TIMEOUT, value: "2700" }

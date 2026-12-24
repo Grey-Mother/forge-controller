@@ -29,6 +29,12 @@ export const Common = {
   UNHEALTHY: 'unhealthy',
 };
 
+export const StationConsumers = {
+  // NOTE: each is the end of a consumer group id, so a rename would skip the requests that wait.
+  GATEWAY: 'station-requested',
+  PLAN: 'station-requested-plan',
+} as const;
+
 export const WorkerJob = {
   // NOTE: the job-name label Kubernetes puts on the pod caps the Job name at 63 characters.
   NAME_MAX_LENGTH: 63,
@@ -43,4 +49,6 @@ export const WorkerJob = {
   NAME_EDGE_DASHES: /^-+|-+$/g,
   // NOTE: a run id is a UUID (any case), so it is also a valid label value.
   RUN_ID_PATTERN: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  RUN_CODE_PATTERN: /^[0-9a-f]{64}$/,
+  RUN_CODE_RULE: '64 lower-case hex characters',
 } as const;

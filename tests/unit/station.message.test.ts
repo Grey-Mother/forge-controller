@@ -1,4 +1,5 @@
-import { MAX_MESSAGE_BYTES, parseStationRequested } from '../../src/runner/station.message';
+import { parseStationRequested, StationParseResult } from '../../src/runner/station.message';
+import { MAX_MESSAGE_BYTES, StationRequested } from '../../src/runner/station.message';
 
 const valid = {
   run_id: '3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44',
@@ -13,6 +14,8 @@ const valid = {
 const encode = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
 
 describe('parseStationRequested', function () {
+  const NOT_A_CODE: string = 'must be 64 lower-case hex characters';
+
   it('should accept a valid message', function () {
     expect(parseStationRequested(encode(valid))).toEqual({ success: true, data: valid });
   });
@@ -48,6 +51,32 @@ describe('parseStationRequested', function () {
     expect(parseStationRequested(encode({ ...valid, ...ids }))).toEqual({
       success: true,
       data: { ...valid, ...ids },
+    });
+  });
+
+  it('should keep a valid run code', function () {
+    const message: StationRequested = { ...valid, run_code: '0123456789abcdef'.repeat(4) };
+    const value: Buffer = encode(message);
+    const result: StationParseResult = parseStationRequested(value);
+
+    expect(result).toEqual({ success: true, data: message });
+  });
+
+  it.each([
+    { label: 'too short', run_code: 'ab12'.repeat(15) },
+    { label: 'too long', run_code: 'ab12'.repeat(17) },
+    { label: 'not hex', run_code: 'xyz9'.repeat(16) },
+    { label: 'upper-case', run_code: 'AB12'.repeat(16) },
+    { label: 'followed by a line break', run_code: `${'ab12'.repeat(16)}\n` },
+    { label: 'empty', run_code: '' },
+  ])('should refuse a run code that is $label, without printing it', function ({ run_code }) {
+    const value: Buffer = encode({ ...valid, run_code });
+    const result: StationParseResult = parseStationRequested(value);
+
+    expect(result).toEqual({
+      success: false,
+      reason: 'schema',
+      detail: `✖ ${NOT_A_CODE}\n  → at run_code`,
     });
   });
 

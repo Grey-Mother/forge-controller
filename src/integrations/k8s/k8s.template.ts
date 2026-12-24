@@ -1,11 +1,12 @@
 import { loadYaml, V1Job } from '@kubernetes/client-node';
+import { WorkerJob } from '../../helpers/constants';
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
 
 /**
  * What a run fills into the Job template. The template belongs to the agent project, which
- * publishes it with five text placeholders (its docs/job-template.md is the contract):
- * __RUN_ID__, __AGENT_TYPE__, __MODEL__, __TICKET_ID__ and __GITHUB_ORG__.
+ * publishes it with six text placeholders (its docs/job-template.md is the contract):
+ * __RUN_ID__, __AGENT_TYPE__, __MODEL__, __TICKET_ID__, __GITHUB_ORG__ and __RUN_CODE__.
  */
 export interface TemplateValues {
   runId: string;
@@ -16,6 +17,8 @@ export interface TemplateValues {
   // The GitHub organization the run's ticket belongs to: its login in lower case. Empty only for a
   // debug-route request that names none, which then fills only a template without __GITHUB_ORG__.
   githubOrg: string;
+  // NOTE: empty for a LiteLLM run.
+  runCode: string;
 }
 
 interface Placeholder {
@@ -64,6 +67,13 @@ const GITHUB_ORG: Placeholder = {
     'a GitHub login in lower case: letters, digits and dashes, starting and ending with a letter or digit, at most 39 characters',
 };
 
+const RUN_CODE: Placeholder = {
+  token: '__RUN_CODE__',
+  value: 'runCode',
+  pattern: /^([0-9a-f]{64})?$/,
+  allowed: `${WorkerJob.RUN_CODE_RULE}, or empty`,
+};
+
 const PLACEHOLDERS: readonly Placeholder[] = [
   RUN_ID,
   AGENT_TYPE,
@@ -80,6 +90,7 @@ const PLACEHOLDERS: readonly Placeholder[] = [
     pattern: /^([A-Za-z0-9][A-Za-z0-9._-]{0,62})?$/,
     allowed: "letters, digits, '.', '_' and '-', at most 63 characters, or empty",
   },
+  RUN_CODE,
 ];
 
 const BY_TOKEN: ReadonlyMap<string, Placeholder> = new Map(
@@ -165,13 +176,26 @@ function placeholdersIn(text: string): Placeholder[] {
   return [...used];
 }
 
+// NOTE: without its code, a run on a plan would spend on LiteLLM unnoticed.
+function assertPlaceForRunCode(used: Placeholder[], { runCode }: TemplateValues): void {
+  if (runCode && !used.includes(RUN_CODE))
+    throw new Error(
+      `The worker Job template has no ${RUN_CODE.token}, so a run on a plan cannot start`,
+    );
+}
+
 /**
  * Replaces the template's placeholders with a run's values. The values are pasted into YAML as
  * text, so each one the template uses is checked first; a value for a placeholder the template
- * does not have is not looked at, so a template without placeholders is used as it is.
+ * does not have is not looked at, so a template without placeholders is used as it is. A run code
+ * is the exception: a template with no place for it is an error.
  */
 export function fillJobTemplate(text: string, values: TemplateValues): string {
-  for (const placeholder of placeholdersIn(text)) {
+  const used: Placeholder[] = placeholdersIn(text);
+
+  assertPlaceForRunCode(used, values);
+
+  for (const placeholder of used) {
     if (!allows(placeholder, values[placeholder.value]))
       throw new TemplateValueError(placeholder.value, placeholder.token, rule(placeholder));
   }

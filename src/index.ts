@@ -9,8 +9,10 @@ import { ForgeApiClient } from './integrations/forge-api/forge-api.client';
 import { TicketCheck, TicketCheckConfig } from './runner/ticket-check';
 import { BudgetCheck, budgetCheckFor } from './runner/budget-check';
 import { createStationFlow } from './runner/station.flow';
-import { createStationConsumer, StationFlow } from './runner/station.consumer';
+import { createStationConsumer, GATEWAY_ROLE } from './runner/station.consumer';
+import { StationConsumerRole, StationConsumer } from './runner/runner.types';
 import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
+import { StationFlow, PLAN_ROLE } from './runner/station.consumer';
 import { JobCreator } from './runner/job-creator';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
@@ -54,6 +56,26 @@ function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
   const flow: StationFlow = createStationFlow(deps);
 
   return flow;
+}
+
+async function startStationConsumers(clients: Client[], flow: StationFlow): Promise<void> {
+  const roles: StationConsumerRole[] = [GATEWAY_ROLE, PLAN_ROLE];
+  const consumers: StationConsumer[] = roles.map((role: StationConsumerRole): StationConsumer => {
+    const consumer: StationConsumer = createStationConsumer({
+      topic: env.KAFKA_STATION_REQUESTED_TOPIC,
+      flow,
+      heartbeatIntervalMs: env.KAFKA_IDLE_HEARTBEAT_INTERVAL,
+      sessionTimeoutMs: env.KAFKA_SESSION_TIMEOUT,
+      role,
+    });
+
+    return consumer;
+  });
+
+  // NOTE: registered before either connects, so a shutdown during startup still disconnects both.
+  clients.push(...consumers);
+
+  for (const consumer of consumers) await consumer.run();
 }
 
 async function startServer(clients: Client[]): Promise<void> {
@@ -125,18 +147,8 @@ async function startServer(clients: Client[]): Promise<void> {
   }
 
   const flow: StationFlow = createFlow(jobs, capacity);
-  const stationConsumer = createStationConsumer({
-    topic: env.KAFKA_STATION_REQUESTED_TOPIC,
-    flow,
-    heartbeatIntervalMs: env.KAFKA_IDLE_HEARTBEAT_INTERVAL,
-    sessionTimeoutMs: env.KAFKA_SESSION_TIMEOUT,
-  });
 
-  // Registered before it connects, so a shutdown during startup still disconnects it. Before its
-  // first join completes, kafkajs sends no LeaveGroup; the broker drops the member at its session
-  // timeout instead.
-  clients.push(stationConsumer);
-  await stationConsumer.run();
+  await startStationConsumers(clients, flow);
 }
 
 void (async function run(): Promise<void> {

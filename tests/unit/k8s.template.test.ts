@@ -57,10 +57,13 @@ const VALUES: TemplateValues = {
   model: 'anthropic/claude-opus-5-5',
   ticketId: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
   githubOrg: 'grey-mother',
+  runCode: '',
 };
 
 describe('fillJobTemplate', function () {
-  it('should replace every occurrence of the five placeholders', function () {
+  const RUN_CODE: string = 'ab12'.repeat(16);
+
+  it('should replace every occurrence of the placeholders', function () {
     const text: string =
       'a: __RUN_ID__\nb: __RUN_ID__-input\nc: __AGENT_TYPE__\nd: "__MODEL__"\ne: "__TICKET_ID__"\n' +
       'f: github-app-__GITHUB_ORG__\ng: agent-__AGENT_TYPE__-__GITHUB_ORG__\n';
@@ -141,6 +144,7 @@ describe('fillJobTemplate', function () {
       model: '',
       ticketId: 'x y',
       githubOrg: 'Bad Org',
+      runCode: '',
     };
 
     expect(fillJobTemplate('kind: Job\n', unused)).toBe('kind: Job\n');
@@ -162,6 +166,38 @@ describe('fillJobTemplate', function () {
     expect(thrown).toBeInstanceOf(TemplateValueError);
     expect((thrown as TemplateValueError).value).toBe('model');
     expect((thrown as TemplateValueError).message).not.toContain('secret value');
+  });
+
+  it.each([
+    { label: 'the code of a run on a plan', runCode: RUN_CODE },
+    { label: 'nothing for a LiteLLM run', runCode: '' },
+  ])('should fill the run code with $label', function ({ runCode }) {
+    const text: string = fillJobTemplate('c: "__RUN_CODE__"', { ...VALUES, runCode });
+
+    expect(text).toBe(`c: "${runCode}"`);
+  });
+
+  it.each([
+    { label: 'too short', runCode: 'ab12' },
+    { label: 'not hex', runCode: 'xyz9'.repeat(16) },
+  ])('should refuse a run code that is $label, without printing it', function ({ runCode }) {
+    const values: TemplateValues = { ...VALUES, runCode };
+    const error: TemplateValueError = new TemplateValueError(
+      'runCode',
+      '__RUN_CODE__',
+      '64 lower-case hex characters, or empty',
+    );
+
+    expect(() => fillJobTemplate('c: "__RUN_CODE__"', values)).toThrow(error);
+  });
+
+  it('should refuse a run code when the template has no place for it, without printing it', function () {
+    const values: TemplateValues = { ...VALUES, runCode: RUN_CODE };
+    const error: Error = new Error(
+      'The worker Job template has no __RUN_CODE__, so a run on a plan cannot start',
+    );
+
+    expect(() => fillJobTemplate('a: __RUN_ID__\n', values)).toThrow(error);
   });
 
   it('should paste a value that looks like a placeholder as it is', function () {
