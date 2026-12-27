@@ -34,9 +34,10 @@ export interface WaitOptions {
  * The capacity check from the design: a Job is created only when the running worker Jobs are
  * below max_workers. Kubernetes is the count, so there is no state here.
  *
- * max_workers is a soft limit. Replicas check without coordinating, so two of them can see the
- * same free slot and both create a Job: the count can briefly exceed max_workers by at most one
- * Job per replica. Duplicates of the same run are still impossible (the Job name is the run).
+ * max_workers is a soft limit. Consumers check without coordinating, so two of them can see the
+ * same free slot and both create a Job. Each replica runs two, so the count can briefly exceed
+ * max_workers by one Job with one replica, and by two more for each other replica. Duplicates of
+ * the same run are still impossible (the Job name is the run).
  */
 export class CapacityGate {
   constructor(

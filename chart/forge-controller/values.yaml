@@ -26,7 +26,7 @@ imagePullSecrets: []
 nameOverride: ''
 fullnameOverride: ''
 
-# Replicas share the Kafka consumer group, so each request is taken by one of them.
+# Replicas share the two Kafka consumer groups, so each request is taken by one of them.
 replicaCount: 1
 
 # trace, debug, info, warn, error or fatal.

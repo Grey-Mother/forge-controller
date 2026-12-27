@@ -70,6 +70,7 @@ describe('K8sController', function () {
         model: 'default-model',
         ticketId: '',
         githubOrg: '',
+        runCode: '',
       },
       ttlSecondsAfterFinished: 3600,
     });
@@ -103,6 +104,7 @@ describe('K8sController', function () {
         model: 'anthropic/claude-opus-5-5',
         ticketId,
         githubOrg: 'grey-mother',
+        runCode: '',
       },
       ttlSecondsAfterFinished: 3600,
     });
@@ -292,6 +294,7 @@ describe("K8sController with the agent chart's template", function () {
     });
     expect(agent.map(({ name }) => name)).toEqual(['agent']);
     expect(agent[0].env).toContainEqual({ name: 'LLM_MODEL', value: 'test-model' });
+    expect(agent[0].env).toContainEqual({ name: 'RUN_CODE', value: '' });
   });
 
   it('should answer 400 when the request leaves out the agent type', async function () {

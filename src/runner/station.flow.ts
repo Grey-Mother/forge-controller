@@ -1,8 +1,8 @@
 import { StationFlowDeps, StationJobLog, StationJobResult } from './runner.types';
 import { Ticket } from '../integrations/forge-api/forge-api.client';
 import { TicketRequest, TicketWaitOptions } from './ticket-check';
+import { isOnAiPlan, StationRequested } from './station.message';
 import { WaitingLabels, waitingGauge } from './runner.metrics';
-import { StationRequested } from './station.message';
 import { StationFlow } from './station.consumer';
 import { logger } from '../helpers/logger';
 import { WaitOptions } from './capacity';
@@ -19,12 +19,14 @@ function jobLog(
   return log;
 }
 
+// NOTE: the budget counts LiteLLM cost only.
 async function hasBudget(
   { budgetCheck }: StationFlowDeps,
+  message: StationRequested,
   request: TicketRequest,
   signal: AbortSignal,
 ): Promise<boolean> {
-  if (!budgetCheck) return true;
+  if (!budgetCheck || isOnAiPlan(message)) return true;
 
   const allowed: boolean = await budgetCheck.isAllowed(request, signal);
 
@@ -50,6 +52,7 @@ async function sleepOnBudget(
 // NOTE: after each budget wait the ticket is checked again, since it may be gone by then.
 async function validate(
   deps: StationFlowDeps,
+  message: StationRequested,
   request: TicketRequest,
   signal: AbortSignal,
 ): Promise<Ticket | undefined> {
@@ -61,7 +64,7 @@ async function validate(
     // NOTE: TicketCheck logged the missing ticket or invalid id; commit with no Job.
     if (!found) return undefined;
 
-    const allowed: boolean = await hasBudget(deps, request, signal);
+    const allowed: boolean = await hasBudget(deps, message, request, signal);
 
     if (allowed) return found;
 
@@ -76,7 +79,7 @@ export function createStationFlow(deps: StationFlowDeps): StationFlow {
   return async (message, { requestId, signal }) => {
     const request: TicketRequest = { ticketId: message.ticket_id, requestId };
     const capacityWait: WaitOptions = { signal };
-    const found: Ticket | undefined = await validate(deps, request, signal);
+    const found: Ticket | undefined = await validate(deps, message, request, signal);
 
     if (!found) return;
 

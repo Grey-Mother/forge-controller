@@ -1,24 +1,21 @@
-import {
-  ConsumerStoppingError,
-  createStationConsumer,
-  GroupMembership,
-  heartbeatTiming,
-  PartitionLostError,
-  PartitionReassignedError,
-  StationFlow,
-  StationFlowError,
-  StationRequestedHandler,
-} from '../../src/runner/station.consumer';
+import { loadJobTemplate, TemplateValues } from '../../src/integrations/k8s/k8s.template';
+import { StationConsumerRole, StationConsumer } from '../../src/runner/runner.types';
 import { Ticket } from '../../src/integrations/forge-api/forge-api.client';
+import { Budget } from '../../src/integrations/forge-api/forge-api.types';
+import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { createStationFlow } from '../../src/runner/station.flow';
 import { JobCreatorConfig } from '../../src/runner/runner.types';
 import { KafkaJSError, type EachMessagePayload } from 'kafkajs';
+import * as Consumer from '../../src/runner/station.consumer';
 import { MemoryJobs, memoryJobs } from '../utils/memory-jobs';
+import { BudgetCheck } from '../../src/runner/budget-check';
+import { BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobCreator } from '../../src/runner/job-creator';
 import { CapacityGate } from '../../src/runner/capacity';
 import { register } from 'prom-client';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
+import { join } from 'path';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 const { logger, kafka } = vi.hoisted(() => {
@@ -74,14 +71,19 @@ const TOPIC = 'forge.station.requested';
 const HEARTBEAT_MS = 9_000;
 // The handler ticks at a third of the heartbeat interval; kafkajs throttles to the interval itself.
 const TICK_MS = 3_000;
-const CONFIG = { heartbeatIntervalMs: HEARTBEAT_MS, sessionTimeoutMs: 30_000 };
+const CONFIG = {
+  heartbeatIntervalMs: HEARTBEAT_MS,
+  sessionTimeoutMs: 30_000,
+  role: Consumer.GATEWAY_ROLE,
+};
+
 // The session minus two ticks: the handler stops a flow after this long with no answered heartbeat.
 const LOST_AFTER_MS = 24_000;
 // A member the broker keeps answering, with the partition assigned.
-const healthy: GroupMembership = { msSinceHeartbeat: () => 0, isAssigned: () => true };
+const healthy: Consumer.GroupMembership = { msSinceHeartbeat: () => 0, isAssigned: () => true };
 
 // A member whose last answered heartbeat was when this was called (fake timers drive Date.now).
-function silentSinceNow(): GroupMembership {
+function silentSinceNow(): Consumer.GroupMembership {
   const since: number = Date.now();
 
   return { msSinceHeartbeat: () => Date.now() - since, isAssigned: () => true };
@@ -142,7 +144,7 @@ function pendingFlow() {
     resolve: () => undefined,
     reject: () => undefined,
   };
-  const flow = vi.fn<StationFlow>(
+  const flow = vi.fn<Consumer.StationFlow>(
     (_message, { signal }) =>
       new Promise<void>((resolve, reject) => {
         control.resolve = resolve;
@@ -168,9 +170,9 @@ describe('StationRequestedHandler', function () {
     'should log, count and commit a malformed (%s) message without running the flow',
     async function (reason, value) {
       const before = await malformedCount(reason);
-      const flow = vi.fn<StationFlow>();
+      const flow = vi.fn<Consumer.StationFlow>();
       const commit = vi.fn().mockResolvedValue(undefined);
-      const handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+      const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, healthy);
 
       await handler.handle(payload(value));
 
@@ -187,7 +189,7 @@ describe('StationRequestedHandler', function () {
   it('should hand a valid message to the flow and not commit until it resolves', async function () {
     const { flow, control } = pendingFlow();
     const commit = vi.fn().mockResolvedValue(undefined);
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, healthy);
 
     const handling = handler.handle(payload(valid));
     await vi.waitFor(() => expect(flow).toHaveBeenCalled());
@@ -206,8 +208,8 @@ describe('StationRequestedHandler', function () {
   it('should not commit, and rethrow, when the flow rejects', async function () {
     const err = new Error('boom');
     const commit = vi.fn();
-    const handler = new StationRequestedHandler(
-      vi.fn<StationFlow>().mockRejectedValue(err),
+    const handler = new Consumer.StationRequestedHandler(
+      vi.fn<Consumer.StationFlow>().mockRejectedValue(err),
       commit,
       CONFIG,
       healthy,
@@ -229,8 +231,8 @@ describe('StationRequestedHandler', function () {
 
   it('should rethrow a failed commit', async function () {
     const err = new Error('commit failed');
-    const handler = new StationRequestedHandler(
-      vi.fn<StationFlow>().mockResolvedValue(undefined),
+    const handler = new Consumer.StationRequestedHandler(
+      vi.fn<Consumer.StationFlow>().mockResolvedValue(undefined),
       vi.fn().mockRejectedValue(err),
       CONFIG,
       healthy,
@@ -243,7 +245,7 @@ describe('StationRequestedHandler', function () {
     vi.useFakeTimers();
     const heartbeat = vi.fn().mockResolvedValue(undefined);
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(
+    const handler = new Consumer.StationRequestedHandler(
       flow,
       vi.fn().mockResolvedValue(undefined),
       CONFIG,
@@ -265,7 +267,7 @@ describe('StationRequestedHandler', function () {
     vi.useFakeTimers();
     const heartbeat = vi.fn().mockRejectedValue(new Error('timeout'));
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(
+    const handler = new Consumer.StationRequestedHandler(
       flow,
       vi.fn().mockResolvedValue(undefined),
       CONFIG,
@@ -296,7 +298,7 @@ describe('StationRequestedHandler', function () {
     const heartbeat = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(revoked);
     const commit = vi.fn();
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, healthy);
 
     const handling = handler.handle(payload(valid, heartbeat));
     const outcome = expect(handling).rejects.toBe(revoked);
@@ -318,7 +320,7 @@ describe('StationRequestedHandler', function () {
     const heartbeat = vi.fn().mockRejectedValue(unreachable);
     const commit = vi.fn();
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, silentSinceNow());
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, silentSinceNow());
 
     const handling = handler.handle(payload(valid, heartbeat));
     // The type kafkajs's runner rejoins on as a new member, instead of redelivering to this one.
@@ -352,10 +354,10 @@ describe('StationRequestedHandler', function () {
       .mockImplementation(() => new Promise<void>(() => undefined));
     const commit = vi.fn();
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, silentSinceNow());
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, silentSinceNow());
 
     const handling = handler.handle(payload(valid, heartbeat));
-    const outcome = expect(handling).rejects.toBeInstanceOf(PartitionLostError);
+    const outcome = expect(handling).rejects.toBeInstanceOf(Consumer.PartitionLostError);
     await vi.waitFor(() => expect(flow).toHaveBeenCalled());
     control.signal?.addEventListener('abort', () => control.reject(control.signal?.reason));
 
@@ -381,7 +383,7 @@ describe('StationRequestedHandler', function () {
           }),
       );
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(
+    const handler = new Consumer.StationRequestedHandler(
       flow,
       vi.fn().mockResolvedValue(undefined),
       CONFIG,
@@ -406,7 +408,7 @@ describe('StationRequestedHandler', function () {
     const revoked = Object.assign(new Error('rebalancing'), { type: 'REBALANCE_IN_PROGRESS' });
     const commit = vi.fn();
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, healthy);
 
     const heartbeat = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(revoked);
     const handling = handler.handle(payload(valid, heartbeat));
@@ -429,7 +431,7 @@ describe('StationRequestedHandler', function () {
   it('should rethrow the abort reason, not the AbortError a pending sleep wraps it in', async function () {
     const commit = vi.fn();
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, healthy);
 
     const handling = handler.handle(payload(valid));
     await vi.waitFor(() => expect(flow).toHaveBeenCalled());
@@ -445,8 +447,8 @@ describe('StationRequestedHandler', function () {
 
   it('should wrap a flow TypeError so kafkajs retries it instead of crashing for good', async function () {
     const typeError = new TypeError("Cannot read properties of undefined (reading 'x')");
-    const handler = new StationRequestedHandler(
-      vi.fn<StationFlow>().mockRejectedValue(typeError),
+    const handler = new Consumer.StationRequestedHandler(
+      vi.fn<Consumer.StationFlow>().mockRejectedValue(typeError),
       vi.fn(),
       CONFIG,
       healthy,
@@ -454,28 +456,28 @@ describe('StationRequestedHandler', function () {
 
     const err = await handler.handle(payload(valid)).catch((e: unknown) => e);
 
-    expect(err).toBeInstanceOf(StationFlowError);
+    expect(err).toBeInstanceOf(Consumer.StationFlowError);
     expect(err).not.toBeInstanceOf(TypeError);
     expect((err as Error).cause).toBe(typeError);
   });
 
   it('should not start the flow when no heartbeat has been answered for nearly a session', async function () {
-    const flow = vi.fn<StationFlow>();
-    const handler = new StationRequestedHandler(flow, vi.fn(), CONFIG, {
+    const flow = vi.fn<Consumer.StationFlow>();
+    const handler = new Consumer.StationRequestedHandler(flow, vi.fn(), CONFIG, {
       msSinceHeartbeat: () => LOST_AFTER_MS,
       isAssigned: () => true,
     });
 
     await expect(
       handler.handle(payload(valid, vi.fn().mockRejectedValue(new Error('timeout')))),
-    ).rejects.toBeInstanceOf(PartitionLostError);
+    ).rejects.toBeInstanceOf(Consumer.PartitionLostError);
     expect(flow).not.toHaveBeenCalled();
   });
 
   it('should not start the flow when the heartbeat before it reports a rebalance', async function () {
-    const flow = vi.fn<StationFlow>();
+    const flow = vi.fn<Consumer.StationFlow>();
     const revoked = Object.assign(new Error('rebalancing'), { type: 'REBALANCE_IN_PROGRESS' });
-    const handler = new StationRequestedHandler(flow, vi.fn(), CONFIG, healthy);
+    const handler = new Consumer.StationRequestedHandler(flow, vi.fn(), CONFIG, healthy);
 
     await expect(handler.handle(payload(valid, vi.fn().mockRejectedValue(revoked)))).rejects.toBe(
       revoked,
@@ -488,13 +490,13 @@ describe('StationRequestedHandler', function () {
     let assigned = true;
     const commit = vi.fn();
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, {
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, {
       msSinceHeartbeat: () => 0,
       isAssigned: () => assigned,
     });
 
     const handling = handler.handle(payload(valid));
-    const outcome = expect(handling).rejects.toBeInstanceOf(PartitionReassignedError);
+    const outcome = expect(handling).rejects.toBeInstanceOf(Consumer.PartitionReassignedError);
     await vi.waitFor(() => expect(flow).toHaveBeenCalled());
     control.signal?.addEventListener('abort', () => control.reject(control.signal?.reason));
 
@@ -509,7 +511,7 @@ describe('StationRequestedHandler', function () {
     vi.useFakeTimers();
     const heartbeat = vi.fn().mockResolvedValue(undefined);
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, vi.fn(), CONFIG, healthy);
+    const handler = new Consumer.StationRequestedHandler(flow, vi.fn(), CONFIG, healthy);
 
     const handling = handler.handle(payload(valid, heartbeat));
     const outcome = expect(handling).rejects.toThrow('boom');
@@ -524,8 +526,8 @@ describe('StationRequestedHandler', function () {
 
   it('should rethrow a failed commit of a malformed message', async function () {
     const err = new Error('commit failed');
-    const handler = new StationRequestedHandler(
-      vi.fn<StationFlow>(),
+    const handler = new Consumer.StationRequestedHandler(
+      vi.fn<Consumer.StationFlow>(),
       vi.fn().mockRejectedValue(err),
       CONFIG,
       healthy,
@@ -537,7 +539,7 @@ describe('StationRequestedHandler', function () {
   it('should not commit a valid message handled after stop()', async function () {
     const commit = vi.fn();
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, healthy);
 
     handler.stop();
     const handling = handler.handle(payload(valid));
@@ -552,7 +554,7 @@ describe('StationRequestedHandler', function () {
   it('should stop the in-flight flow on stop() without committing', async function () {
     const commit = vi.fn();
     const { flow, control } = pendingFlow();
-    const handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+    const handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, healthy);
 
     const handling = handler.handle(payload(valid));
     await vi.waitFor(() => expect(flow).toHaveBeenCalled());
@@ -567,7 +569,9 @@ describe('StationRequestedHandler', function () {
 
 describe('heartbeatTiming', function () {
   it('should accept the defaults', function () {
-    expect(heartbeatTiming({ heartbeatIntervalMs: 10_000, sessionTimeoutMs: 30_000 })).toEqual({
+    expect(
+      Consumer.heartbeatTiming({ heartbeatIntervalMs: 10_000, sessionTimeoutMs: 30_000 }),
+    ).toEqual({
       tickMs: 3_333,
       lostAfterMs: 23_334,
     });
@@ -580,16 +584,16 @@ describe('heartbeatTiming', function () {
     [10_000, 25_000],
   ])('should refuse a %ims interval with a %ims session', function (interval, session) {
     expect(() =>
-      heartbeatTiming({ heartbeatIntervalMs: interval, sessionTimeoutMs: session }),
+      Consumer.heartbeatTiming({ heartbeatIntervalMs: interval, sessionTimeoutMs: session }),
     ).toThrow('is too short');
   });
 });
 
 describe('createStationConsumer', function () {
   it('should subscribe to the configured topic with autoCommit off, one message at a time', async function () {
-    const consumer = createStationConsumer({
+    const consumer = Consumer.createStationConsumer({
       topic: TOPIC,
-      flow: vi.fn<StationFlow>(),
+      flow: vi.fn<Consumer.StationFlow>(),
       ...CONFIG,
     });
 
@@ -611,21 +615,53 @@ describe('createStationConsumer', function () {
     );
   });
 
+  it.each([
+    {
+      role: Consumer.GATEWAY_ROLE,
+      groupId: 'forge-controller-test.station-requested',
+    },
+    {
+      role: Consumer.PLAN_ROLE,
+      groupId: 'forge-controller-test.station-requested-plan',
+    },
+  ])(
+    'should read the topic in the group $groupId, without replaying old requests',
+    async function ({ role, groupId }) {
+      const group: unknown = expect.objectContaining({ groupId });
+
+      const consumer: StationConsumer = Consumer.createStationConsumer({
+        topic: TOPIC,
+        flow: vi.fn<Consumer.StationFlow>(),
+        ...CONFIG,
+        role,
+      });
+
+      await consumer.run();
+
+      expect(kafka.consumerConfig).toHaveBeenCalledExactlyOnceWith(group);
+      expect(kafka.consumer.subscribe).toHaveBeenCalledExactlyOnceWith({
+        topics: [TOPIC],
+        fromBeginning: false,
+      });
+    },
+  );
+
   it('should refuse a session timeout too short for the heartbeat interval', function () {
     expect(() =>
-      createStationConsumer({
+      Consumer.createStationConsumer({
         topic: TOPIC,
-        flow: vi.fn<StationFlow>(),
+        flow: vi.fn<Consumer.StationFlow>(),
         heartbeatIntervalMs: 10_000,
         sessionTimeoutMs: 12_000,
+        role: Consumer.GATEWAY_ROLE,
       }),
     ).toThrow('KAFKA_SESSION_TIMEOUT (12000) is too short');
   });
 
   it('should rethrow the group error under a rejected commit, so kafkajs rejoins', async function () {
-    await createStationConsumer({
+    await Consumer.createStationConsumer({
       topic: TOPIC,
-      flow: vi.fn<StationFlow>(),
+      flow: vi.fn<Consumer.StationFlow>(),
       ...CONFIG,
     }).run();
     joinGroup();
@@ -642,7 +678,11 @@ describe('createStationConsumer', function () {
   });
 
   it('should rethrow other commit errors unchanged', async function () {
-    await createStationConsumer({ topic: TOPIC, flow: vi.fn<StationFlow>(), ...CONFIG }).run();
+    await Consumer.createStationConsumer({
+      topic: TOPIC,
+      flow: vi.fn<Consumer.StationFlow>(),
+      ...CONFIG,
+    }).run();
     const { eachMessage } = kafka.consumer.run.mock.calls[0][0] as {
       eachMessage: (payload: EachMessagePayload) => Promise<void>;
     };
@@ -653,14 +693,16 @@ describe('createStationConsumer', function () {
   });
 
   it('should not start the flow when the last join gave the partition to another member', async function () {
-    const flow = vi.fn<StationFlow>();
-    await createStationConsumer({ topic: TOPIC, flow, ...CONFIG }).run();
+    const flow = vi.fn<Consumer.StationFlow>();
+    await Consumer.createStationConsumer({ topic: TOPIC, flow, ...CONFIG }).run();
     joinGroup([0, 1]);
     const { eachMessage } = kafka.consumer.run.mock.calls[0][0] as {
       eachMessage: (payload: EachMessagePayload) => Promise<void>;
     };
 
-    await expect(eachMessage(payload(valid))).rejects.toBeInstanceOf(PartitionReassignedError);
+    await expect(eachMessage(payload(valid))).rejects.toBeInstanceOf(
+      Consumer.PartitionReassignedError,
+    );
     expect(flow).not.toHaveBeenCalled();
     expect(kafka.consumer.commitOffsets).not.toHaveBeenCalled();
   });
@@ -671,7 +713,11 @@ describe('createStationConsumer', function () {
   ])(
     'should log a consumer crash with restart %s and exit only if kafkajs gives up',
     async function (restart, exits) {
-      await createStationConsumer({ topic: TOPIC, flow: vi.fn<StationFlow>(), ...CONFIG }).run();
+      await Consumer.createStationConsumer({
+        topic: TOPIC,
+        flow: vi.fn<Consumer.StationFlow>(),
+        ...CONFIG,
+      }).run();
       const onCrash = listener('consumer.crash');
 
       const err = new Error('gave up');
@@ -689,9 +735,9 @@ describe('createStationConsumer', function () {
   );
 
   it('should commit the next offset once the flow resolves', async function () {
-    await createStationConsumer({
+    await Consumer.createStationConsumer({
       topic: TOPIC,
-      flow: vi.fn<StationFlow>().mockResolvedValue(undefined),
+      flow: vi.fn<Consumer.StationFlow>().mockResolvedValue(undefined),
       ...CONFIG,
     }).run();
     joinGroup();
@@ -708,7 +754,7 @@ describe('createStationConsumer', function () {
 
   it('should stop the in-flight flow before disconnecting on close', async function () {
     const { flow, control } = pendingFlow();
-    const consumer = createStationConsumer({
+    const consumer = Consumer.createStationConsumer({
       topic: TOPIC,
       flow,
       ...CONFIG,
@@ -729,7 +775,7 @@ describe('createStationConsumer', function () {
 
     expect(control.signal?.aborted).toBe(true);
     // A kafkajs error, so kafkajs does not log the shutdown as an eachMessage failure.
-    await expect(handling).rejects.toBeInstanceOf(ConsumerStoppingError);
+    await expect(handling).rejects.toBeInstanceOf(Consumer.ConsumerStoppingError);
     expect(kafka.consumer.commitOffsets).not.toHaveBeenCalled();
     expect(kafka.producer.disconnect).toHaveBeenCalled();
     expect(consumer.shutdownPriority).toBeLessThan(5);
@@ -751,11 +797,11 @@ describe('StationRequestedHandler with the real flow and JobCreator', function (
   let jobs: MemoryJobs;
   let crash: Error;
   let commit: Mock<(topic: string, partition: number, offset: string) => Promise<void>>;
-  let handler: StationRequestedHandler;
+  let handler: Consumer.StationRequestedHandler;
   let message: EachMessagePayload;
 
   // NOTE: the flow as index.ts wires it, with only the ticket lookup and the count stubbed.
-  function realFlow(ticket: Ticket): StationFlow {
+  function realFlow(ticket: Ticket): Consumer.StationFlow {
     const countRunning: Mock<() => Promise<number>> = vi.fn().mockResolvedValue(ROOM);
     const waitForTicket: Mock<() => Promise<Ticket>> = vi.fn().mockResolvedValue(ticket);
     const capacity: CapacityGate = new CapacityGate(
@@ -764,7 +810,7 @@ describe('StationRequestedHandler with the real flow and JobCreator', function (
     );
 
     const jobCreator: JobCreator = new JobCreator(jobs, CREATOR_CONFIG);
-    const flow: StationFlow = createStationFlow({
+    const flow: Consumer.StationFlow = createStationFlow({
       ticketCheck: { waitForTicket },
       capacity,
       jobCreator,
@@ -788,11 +834,11 @@ describe('StationRequestedHandler with the real flow and JobCreator', function (
 
     jobs = memoryJobs(LABEL_PREFIX);
 
-    const flow: StationFlow = realFlow(ticket);
+    const flow: Consumer.StationFlow = realFlow(ticket);
 
     crash = new Error('pod killed before the commit landed');
     commit = vi.fn().mockRejectedValueOnce(crash).mockResolvedValue(undefined);
-    handler = new StationRequestedHandler(flow, commit, CONFIG, healthy);
+    handler = new Consumer.StationRequestedHandler(flow, commit, CONFIG, healthy);
     message = payload(value);
   });
 
@@ -814,5 +860,199 @@ describe('StationRequestedHandler with the real flow and JobCreator', function (
     ]);
 
     expect(commit).toHaveBeenNthCalledWith(2, TOPIC, 2, '41');
+  });
+});
+
+describe('The two consumer groups over one real flow', function () {
+  type Commit = (topic: string, partition: number, offset: string) => Promise<void>;
+
+  const LABEL_PREFIX: string = 'forge';
+  const MAX_WORKERS: number = 2;
+  const RETRY_INTERVAL_MS: number = 15_000;
+  const REQUEST_TIMEOUT_MS: number = 10_000;
+  const RUN_CODE: string = 'ab12'.repeat(16);
+  const AGENT_TEMPLATE: string = join(__dirname, '../fixtures/agent-job-template.yaml');
+  // NOTE: stands in for an older agent template, as it has no place for a run code.
+  const OLDER_TEMPLATE: string = join(__dirname, '../../local/worker-job-template.yaml');
+  const CREATOR_CONFIG: JobCreatorConfig = {
+    ttlSecondsAfterFinished: 3600,
+    activeDeadlineSeconds: 3600,
+    defaultModel: (): string => 'claude-opus-5-5',
+  };
+
+  let jobs: MemoryJobs;
+  let flow: Consumer.StationFlow;
+  let gatewayRun: EachMessagePayload;
+  let planRun: EachMessagePayload;
+  let gatewayCommit: Mock<Commit>;
+  let planCommit: Mock<Commit>;
+  let gatewayHandler: Consumer.StationRequestedHandler;
+  let planHandler: Consumer.StationRequestedHandler;
+  let getBudget: Mock<() => Promise<Budget>>;
+
+  function flowOver(target: ConstructorParameters<typeof JobCreator>[0]): Consumer.StationFlow {
+    const ticket: Ticket = {
+      id: valid.ticket_id,
+      key: 'GM-42',
+      title: 't',
+      status: 'ready',
+      repositories: [],
+    };
+
+    const countRunning: Mock<() => Promise<number>> = vi.fn().mockResolvedValue(0);
+    const waitForTicket: Mock<() => Promise<Ticket>> = vi.fn().mockResolvedValue(ticket);
+    const capacity: CapacityGate = new CapacityGate(
+      { countRunning },
+      { maxWorkers: MAX_WORKERS, retryIntervalMs: RETRY_INTERVAL_MS },
+    );
+
+    const budgetCheck: BudgetCheck = new BudgetCheck({ getBudget });
+    const jobCreator: JobCreator = new JobCreator(target, CREATOR_CONFIG);
+    const stationFlow: Consumer.StationFlow = createStationFlow({
+      ticketCheck: { waitForTicket },
+      budgetCheck,
+      capacity,
+      jobCreator,
+      retryIntervalMs: RETRY_INTERVAL_MS,
+    });
+
+    return stationFlow;
+  }
+
+  function handlerFor(
+    role: StationConsumerRole,
+    commit: Commit,
+    stationFlow: Consumer.StationFlow,
+  ): Consumer.StationRequestedHandler {
+    const config: typeof CONFIG = { ...CONFIG, role };
+    const handler: Consumer.StationRequestedHandler = new Consumer.StationRequestedHandler(
+      stationFlow,
+      commit,
+      config,
+      healthy,
+    );
+
+    return handler;
+  }
+
+  beforeEach(function () {
+    const planRunId: string = randomUUID();
+    const gatewayRunId: string = randomUUID();
+
+    jobs = memoryJobs(LABEL_PREFIX);
+    getBudget = vi.fn().mockResolvedValue({ allowed: false });
+    flow = flowOver(jobs);
+    gatewayRun = payload({ ...valid, run_id: gatewayRunId });
+    planRun = payload({ ...valid, run_id: planRunId, run_code: RUN_CODE });
+    gatewayCommit = vi.fn<Commit>().mockResolvedValue(undefined);
+    planCommit = vi.fn<Commit>().mockResolvedValue(undefined);
+    gatewayHandler = handlerFor(Consumer.GATEWAY_ROLE, gatewayCommit, flow);
+    planHandler = handlerFor(Consumer.PLAN_ROLE, planCommit, flow);
+  });
+
+  it('should start a plan run at once while a LiteLLM run waits for budget', async function () {
+    const waiting: Promise<void> = gatewayHandler.handle(gatewayRun);
+    const stopped: Promise<void> = expect(waiting).rejects.toBeInstanceOf(
+      Consumer.ConsumerStoppingError,
+    );
+
+    await vi.waitFor(() => expect(getBudget).toHaveBeenCalledTimes(1));
+    await planHandler.handle(planRun);
+
+    expect(jobs.store.size).toBe(1);
+    expect(planCommit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
+    expect(gatewayCommit).not.toHaveBeenCalled();
+    expect(getBudget).toHaveBeenCalledTimes(1);
+
+    gatewayHandler.stop();
+    await stopped;
+  });
+
+  it('should count and log a malformed message once when both groups read it', async function () {
+    const before: number = await malformedCount('json');
+    const malformed: EachMessagePayload = payload('{not json');
+
+    await gatewayHandler.handle(malformed);
+    await planHandler.handle(malformed);
+
+    const after: number = await malformedCount('json');
+
+    expect(after).toBe(before + 1);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(gatewayCommit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
+    expect(planCommit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
+  });
+
+  it('should start one worker when both groups get a plan run, and it is delivered again', async function () {
+    await gatewayHandler.handle(planRun);
+
+    expect(jobs.create).not.toHaveBeenCalled();
+    expect(gatewayCommit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
+
+    await planHandler.handle(planRun);
+    await gatewayHandler.handle(planRun);
+    await planHandler.handle(planRun);
+
+    expect(jobs.store.size).toBe(1);
+    expect(jobs.create).toHaveBeenCalledTimes(2);
+    expect(planCommit).toHaveBeenCalledTimes(2);
+  });
+
+  it('should commit a LiteLLM run in the plan group without starting it', async function () {
+    await planHandler.handle(gatewayRun);
+
+    expect(planCommit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
+    expect(getBudget).not.toHaveBeenCalled();
+    expect(jobs.create).not.toHaveBeenCalled();
+  });
+
+  type CreateJob = Mock<(args: { body: V1Job }) => Promise<V1Job>>;
+
+  // NOTE: reads its template again for every Job, as the app does
+  function buildRepository(
+    createNamespacedJob: CreateJob,
+    templatePath: () => string,
+  ): JobsRepository {
+    const batchApi: BatchV1Api = { createNamespacedJob } as unknown as BatchV1Api;
+    const repository: JobsRepository = new JobsRepository(
+      batchApi,
+      'grey-mother',
+      'runner-controller',
+      LABEL_PREFIX,
+      REQUEST_TIMEOUT_MS,
+      (values?: TemplateValues): V1Job => loadJobTemplate(templatePath(), values),
+    );
+
+    return repository;
+  }
+
+  it('should not commit a plan run while the template is an older one, then start it', async function () {
+    let templatePath: string = OLDER_TEMPLATE;
+    const createNamespacedJob: CreateJob = vi.fn(async ({ body }) => body);
+    const repository: JobsRepository = buildRepository(createNamespacedJob, () => templatePath);
+
+    const realFlow: Consumer.StationFlow = flowOver(repository);
+    const handler: Consumer.StationRequestedHandler = handlerFor(
+      Consumer.PLAN_ROLE,
+      planCommit,
+      realFlow,
+    );
+
+    const refused: Promise<void> = handler.handle(planRun);
+
+    await expect(refused).rejects.toMatchObject({
+      name: 'StationFlowError',
+      message:
+        'Flow failed: The worker Job template has no __RUN_CODE__, so a run on a plan cannot start',
+    });
+
+    expect(createNamespacedJob).not.toHaveBeenCalled();
+    expect(planCommit).not.toHaveBeenCalled();
+
+    templatePath = AGENT_TEMPLATE;
+    await handler.handle(planRun);
+
+    expect(createNamespacedJob).toHaveBeenCalledTimes(1);
+    expect(planCommit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
   });
 });
