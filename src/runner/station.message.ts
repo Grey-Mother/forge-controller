@@ -64,6 +64,11 @@ const stationRequestedSchema = z.object({
     .string()
     .regex(WorkerJob.RUN_CODE_PATTERN, `must be ${WorkerJob.RUN_CODE_RULE}`)
     .optional(),
+  // NOTE: a secret, like run_code, but it says nothing about who pays for the run.
+  mcp_code: z
+    .string()
+    .regex(WorkerJob.RUN_CODE_PATTERN, `must be ${WorkerJob.RUN_CODE_RULE}`)
+    .optional(),
 });
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
