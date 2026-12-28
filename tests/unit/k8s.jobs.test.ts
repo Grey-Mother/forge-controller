@@ -286,6 +286,7 @@ describe('JobsRepository', function () {
         ticketId: 't-1',
         githubOrg: 'grey-mother',
         runCode: '',
+        mcpCode: '',
       };
 
       repository.buildWorkerJob({ name: 'a', template, ttlSecondsAfterFinished: 60 });

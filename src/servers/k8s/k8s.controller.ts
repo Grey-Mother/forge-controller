@@ -27,8 +27,9 @@ const REQUEST_FIELDS: Record<keyof TemplateValues, string> = {
   model: 'model',
   ticketId: 'ticketId',
   githubOrg: 'githubOrg',
-  // NOTE: not a request field; createJob always fills it empty, so it cannot fail.
+  // NOTE: the codes are not request fields; createJob always fills them empty, so they cannot fail.
   runCode: 'runCode',
+  mcpCode: 'mcpCode',
 };
 
 /**
@@ -86,6 +87,7 @@ export class K8sController {
       ticketId: ticketId ?? '',
       githubOrg: githubOrg ?? '',
       runCode: Common.EMPTY_STRING,
+      mcpCode: Common.EMPTY_STRING,
     };
     // Built before the capacity check, so a request that can never work is a 400, not a 429.
     const body: V1Job = this.buildJob({

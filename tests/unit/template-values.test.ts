@@ -29,6 +29,7 @@ describe('templateValuesFor', function () {
       ticketId: '1ada0b4d-bd28-4587-92ac-ac08892f5c19',
       githubOrg: 'acme',
       runCode: '',
+      mcpCode: '',
     });
   });
 
@@ -44,6 +45,23 @@ describe('templateValuesFor', function () {
       ticketId: '1ada0b4d-bd28-4587-92ac-ac08892f5c19',
       githubOrg: 'acme',
       runCode,
+      mcpCode: '',
+    });
+  });
+
+  it('should take the MCP code, and leave the run code empty', function () {
+    const mcpCode: string = 'cd34'.repeat(16);
+    const mcpRequest: StationRequested = { ...request, mcp_code: mcpCode };
+    const values: TemplateValues = templateValuesFor(mcpRequest, 'claude-opus-5-5');
+
+    expect(values).toEqual({
+      runId: '01b4c53d-fcde-4937-b34e-a3cac43f9b52',
+      agentType: 'plan',
+      model: 'claude-opus-5-5',
+      ticketId: '1ada0b4d-bd28-4587-92ac-ac08892f5c19',
+      githubOrg: 'acme',
+      runCode: '',
+      mcpCode,
     });
   });
 

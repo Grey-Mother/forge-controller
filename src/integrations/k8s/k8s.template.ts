@@ -5,8 +5,9 @@ import { dirname, join } from 'path';
 
 /**
  * What a run fills into the Job template. The template belongs to the agent project, which
- * publishes it with six text placeholders (its docs/job-template.md is the contract):
- * __RUN_ID__, __AGENT_TYPE__, __MODEL__, __TICKET_ID__, __GITHUB_ORG__ and __RUN_CODE__.
+ * publishes it with seven text placeholders (its docs/job-template.md is the contract):
+ * __RUN_ID__, __AGENT_TYPE__, __MODEL__, __TICKET_ID__, __GITHUB_ORG__, __RUN_CODE__ and
+ * __MCP_CODE__.
  */
 export interface TemplateValues {
   runId: string;
@@ -19,6 +20,8 @@ export interface TemplateValues {
   githubOrg: string;
   // NOTE: empty for a LiteLLM run.
   runCode: string;
+  // NOTE: empty for a run without a code, which then has no MCP servers from forge.
+  mcpCode: string;
 }
 
 interface Placeholder {
@@ -74,6 +77,13 @@ const RUN_CODE: Placeholder = {
   allowed: `${WorkerJob.RUN_CODE_RULE}, or empty`,
 };
 
+const MCP_CODE: Placeholder = {
+  token: '__MCP_CODE__',
+  value: 'mcpCode',
+  pattern: /^([0-9a-f]{64})?$/,
+  allowed: `${WorkerJob.RUN_CODE_RULE}, or empty`,
+};
+
 const PLACEHOLDERS: readonly Placeholder[] = [
   RUN_ID,
   AGENT_TYPE,
@@ -91,6 +101,7 @@ const PLACEHOLDERS: readonly Placeholder[] = [
     allowed: "letters, digits, '.', '_' and '-', at most 63 characters, or empty",
   },
   RUN_CODE,
+  MCP_CODE,
 ];
 
 const BY_TOKEN: ReadonlyMap<string, Placeholder> = new Map(

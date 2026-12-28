@@ -58,10 +58,12 @@ const VALUES: TemplateValues = {
   ticketId: '9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07',
   githubOrg: 'grey-mother',
   runCode: '',
+  mcpCode: '',
 };
 
 describe('fillJobTemplate', function () {
   const RUN_CODE: string = 'ab12'.repeat(16);
+  const MCP_CODE: string = 'cd34'.repeat(16);
 
   it('should replace every occurrence of the placeholders', function () {
     const text: string =
@@ -145,6 +147,7 @@ describe('fillJobTemplate', function () {
       ticketId: 'x y',
       githubOrg: 'Bad Org',
       runCode: '',
+      mcpCode: '',
     };
 
     expect(fillJobTemplate('kind: Job\n', unused)).toBe('kind: Job\n');
@@ -198,6 +201,37 @@ describe('fillJobTemplate', function () {
     );
 
     expect(() => fillJobTemplate('a: __RUN_ID__\n', values)).toThrow(error);
+  });
+
+  it.each([
+    { label: 'the code of a run that has one', mcpCode: MCP_CODE },
+    { label: 'nothing for a run without one', mcpCode: '' },
+  ])('should fill the MCP code with $label', function ({ mcpCode }) {
+    const text: string = fillJobTemplate('c: "__MCP_CODE__"', { ...VALUES, mcpCode });
+
+    expect(text).toBe(`c: "${mcpCode}"`);
+  });
+
+  it.each([
+    { label: 'too short', mcpCode: 'cd34' },
+    { label: 'not hex', mcpCode: 'xyz9'.repeat(16) },
+  ])('should refuse an MCP code that is $label, without printing it', function ({ mcpCode }) {
+    const values: TemplateValues = { ...VALUES, mcpCode };
+    const error: TemplateValueError = new TemplateValueError(
+      'mcpCode',
+      '__MCP_CODE__',
+      '64 lower-case hex characters, or empty',
+    );
+
+    expect(() => fillJobTemplate('c: "__MCP_CODE__"', values)).toThrow(error);
+  });
+
+  it('should leave out an MCP code when the template has no place for it', function () {
+    const template: string = 'a: __RUN_ID__\nc: "__RUN_CODE__"\n';
+    const withCode: string = fillJobTemplate(template, { ...VALUES, mcpCode: MCP_CODE });
+    const withoutCode: string = fillJobTemplate(template, VALUES);
+
+    expect(withCode).toBe(withoutCode);
   });
 
   it('should paste a value that looks like a placeholder as it is', function () {

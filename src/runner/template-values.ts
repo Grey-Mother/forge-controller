@@ -13,6 +13,7 @@ export function templateValuesFor(
     agent_type: agentType,
     organization,
     run_code: runCode = Common.EMPTY_STRING,
+    mcp_code: mcpCode = Common.EMPTY_STRING,
   }: StationRequested,
   model: string,
 ): TemplateValues {
@@ -26,6 +27,7 @@ export function templateValuesFor(
     // Lower case, as the names of the organization's Secrets and ConfigMaps are.
     githubOrg: organization.toLowerCase(),
     runCode,
+    mcpCode,
   };
 
   return values;
