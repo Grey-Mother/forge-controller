@@ -10,12 +10,14 @@ import { ApiException, BatchV1Api, V1EnvVar, V1Job } from '@kubernetes/client-no
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { JobCreator } from '../../src/runner/job-creator';
 import { BadRequestError, ConflictError } from '../../src/helpers/errors';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { jobName } from '../../src/runner/job-name';
 import { logger } from '../../src/helpers/logger';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID } from 'crypto';
-import { join } from 'path';
 import { Mock, vi } from 'vitest';
+import { tmpdir } from 'os';
+import { join } from 'path';
 
 // NOTE: logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/logger', () => ({
@@ -109,6 +111,7 @@ describe('JobCreator', function () {
         ticketId,
         githubOrg: 'grey-mother',
         runCode: '',
+        mcpCode: '',
       },
       labels: { 'forge/run-id': runId },
       ttlSecondsAfterFinished: TTL_SECONDS,
@@ -130,6 +133,7 @@ describe('JobCreator', function () {
           ticketId,
           githubOrg: 'grey-mother',
           runCode: '',
+          mcpCode: '',
         },
       }),
     );
@@ -237,28 +241,36 @@ describe('JobCreator', function () {
 
   describe('with the real JobsRepository and the agent template', function () {
     const REQUEST_TIMEOUT_MS: number = 10_000;
+    const MCP_CODE: string = 'cd34'.repeat(16);
 
     let createNamespacedJob: Mock<(args: { body: V1Job }) => Promise<V1Job>>;
     let readNamespacedJob: Mock<(args: { name: string }) => Promise<V1Job>>;
     let repository: JobsRepository;
     let real: JobCreator;
 
-    beforeEach(function () {
-      createNamespacedJob = vi.fn(async ({ body }: { body: V1Job }): Promise<V1Job> => body);
-      readNamespacedJob = vi.fn();
+    function repositoryFor(templatePath: string): JobsRepository {
       const batchApi: BatchV1Api = {
         createNamespacedJob,
         readNamespacedJob,
       } as unknown as BatchV1Api;
 
-      repository = new JobsRepository(
+      const jobsRepository: JobsRepository = new JobsRepository(
         batchApi,
         'grey-mother',
         'runner-controller',
         LABEL_PREFIX,
         REQUEST_TIMEOUT_MS,
-        (values) => loadJobTemplate(AGENT_TEMPLATE, values),
+        (values) => loadJobTemplate(templatePath, values),
       );
+
+      return jobsRepository;
+    }
+
+    beforeEach(function () {
+      vi.mocked(logger.info).mockClear();
+      createNamespacedJob = vi.fn(async ({ body }: { body: V1Job }): Promise<V1Job> => body);
+      readNamespacedJob = vi.fn();
+      repository = repositoryFor(AGENT_TEMPLATE);
       real = new JobCreator(repository, config());
     });
 
@@ -292,6 +304,7 @@ describe('JobCreator', function () {
       expect(envValue(agentEnv, 'LLM_MODEL')).toBe(MODEL);
       expect(envValue(prepareEnv, 'RUN_ID')).toBe(runId);
       expect(envValue(agentEnv, 'RUN_CODE')).toBe('');
+      expect(envValue(agentEnv, 'MCP_CODE')).toBe('');
       expect(JSON.stringify(body)).not.toContain('__');
     });
 
@@ -312,6 +325,70 @@ describe('JobCreator', function () {
       expect(places).toBe(1);
       expect(logged).toContain(runId);
       expect(logged).not.toContain(runCode);
+    });
+
+    it('should give the MCP code to the agent container only, and not log it on a redelivery', async function () {
+      const name: string = jobName(request);
+      const conflict: ApiException<string> = apiError(HttpStatusCodes.CONFLICT);
+
+      createNamespacedJob.mockRejectedValue(conflict);
+      readNamespacedJob.mockResolvedValue({ metadata: { labels: { 'forge/run-id': runId } } });
+
+      const result: StationJobResult = await real.createForStation({
+        ...message,
+        mcp_code: MCP_CODE,
+      });
+
+      const body: V1Job = createNamespacedJob.mock.calls[0][0].body;
+      const agentEnv: V1EnvVar[] | undefined = body.spec?.template.spec?.containers[0].env;
+      const places: number = JSON.stringify(body).split(MCP_CODE).length - 1;
+      const logged: string = JSON.stringify(vi.mocked(logger.info).mock.calls);
+
+      expect(result).toEqual({ name, created: false });
+      expect(envValue(agentEnv, 'MCP_CODE')).toBe(MCP_CODE);
+      expect(envValue(agentEnv, 'RUN_CODE')).toBe('');
+      expect(places).toBe(1);
+      expect(logged).toContain(runId);
+      expect(logged).not.toContain(MCP_CODE);
+    });
+
+    describe('without a place for the MCP code, as in the chart of today', function () {
+      const MCP_CODE_LINE: RegExp = /^.*__MCP_CODE__.*\n/m;
+
+      let directory: string;
+      let older: JobCreator;
+
+      beforeEach(function () {
+        const template: string = readFileSync(AGENT_TEMPLATE, 'utf8').replace(MCP_CODE_LINE, '');
+        const root: string = tmpdir();
+        const prefix: string = join(root, 'job-creator-');
+
+        directory = mkdtempSync(prefix);
+        const templatePath: string = join(directory, 'job.yaml');
+        const olderRepository: JobsRepository = repositoryFor(templatePath);
+        const olderConfig: JobCreatorConfig = config();
+
+        writeFileSync(templatePath, template);
+        older = new JobCreator(olderRepository, olderConfig);
+      });
+
+      afterEach(function () {
+        rmSync(directory, { recursive: true });
+      });
+
+      it.each([
+        { label: 'with a code', codes: { mcp_code: MCP_CODE } },
+        { label: 'without a code', codes: {} },
+      ])('should create the Job of a message $label', async function ({ codes }) {
+        const name: string = jobName(request);
+        const result: StationJobResult = await older.createForStation({ ...message, ...codes });
+        const body: string = JSON.stringify(createNamespacedJob.mock.calls[0][0].body);
+
+        expect(result).toEqual({ name, created: true });
+        expect(body).toContain(runId);
+        expect(body).not.toContain('MCP_CODE');
+        expect(body).not.toContain(MCP_CODE);
+      });
     });
 
     it('should create nothing when the template cannot be filled', async function () {

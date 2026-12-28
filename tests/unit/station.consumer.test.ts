@@ -186,6 +186,33 @@ describe('StationRequestedHandler', function () {
     },
   );
 
+  it('should drop a message with a malformed MCP code without logging any of it', async function () {
+    const mcpCode: string = 'CD34'.repeat(16);
+    const malformed: EachMessagePayload = payload({ ...valid, mcp_code: mcpCode });
+    const flow: Mock<Consumer.StationFlow> = vi.fn<Consumer.StationFlow>();
+    const commit: Mock<() => Promise<void>> = vi.fn().mockResolvedValue(undefined);
+    const handler: Consumer.StationRequestedHandler = new Consumer.StationRequestedHandler(
+      flow,
+      commit,
+      CONFIG,
+      healthy,
+    );
+
+    await handler.handle(malformed);
+
+    const calls: unknown[] = Object.values(logger).flatMap((log) => log.mock.calls);
+    const logged: string = JSON.stringify(calls);
+
+    expect(flow).not.toHaveBeenCalled();
+    expect(commit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
+    expect(logged).toContain('at mcp_code');
+    expect(logged).not.toContain(mcpCode);
+    expect(logged).not.toContain(valid.run_id);
+    expect(logged).not.toContain(valid.ticket_id);
+    expect(logged).not.toContain(valid.ticket_key);
+    expect(logged).not.toContain(valid.organization);
+  });
+
   it('should hand a valid message to the flow and not commit until it resolves', async function () {
     const { flow, control } = pendingFlow();
     const commit = vi.fn().mockResolvedValue(undefined);
@@ -871,6 +898,7 @@ describe('The two consumer groups over one real flow', function () {
   const RETRY_INTERVAL_MS: number = 15_000;
   const REQUEST_TIMEOUT_MS: number = 10_000;
   const RUN_CODE: string = 'ab12'.repeat(16);
+  const MCP_CODE: string = 'cd34'.repeat(16);
   const AGENT_TEMPLATE: string = join(__dirname, '../fixtures/agent-job-template.yaml');
   // NOTE: stands in for an older agent template, as it has no place for a run code.
   const OLDER_TEMPLATE: string = join(__dirname, '../../local/worker-job-template.yaml');
@@ -996,6 +1024,24 @@ describe('The two consumer groups over one real flow', function () {
     expect(jobs.store.size).toBe(1);
     expect(jobs.create).toHaveBeenCalledTimes(2);
     expect(planCommit).toHaveBeenCalledTimes(2);
+  });
+
+  it('should start a run with only an MCP code in the gateway group, after the budget check', async function () {
+    const mcpRunId: string = randomUUID();
+    const mcpRun: EachMessagePayload = payload({ ...valid, run_id: mcpRunId, mcp_code: MCP_CODE });
+
+    getBudget.mockResolvedValue({ allowed: true });
+    await planHandler.handle(mcpRun);
+
+    expect(planCommit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
+    expect(getBudget).not.toHaveBeenCalled();
+    expect(jobs.create).not.toHaveBeenCalled();
+
+    await gatewayHandler.handle(mcpRun);
+
+    expect(getBudget).toHaveBeenCalledTimes(1);
+    expect(jobs.create).toHaveBeenCalledTimes(1);
+    expect(gatewayCommit).toHaveBeenCalledExactlyOnceWith(TOPIC, 2, '41');
   });
 
   it('should commit a LiteLLM run in the plan group without starting it', async function () {

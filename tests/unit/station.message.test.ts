@@ -80,6 +80,38 @@ describe('parseStationRequested', function () {
     });
   });
 
+  it.each([
+    { label: 'alone', codes: { mcp_code: 'cd34'.repeat(16) } },
+    {
+      label: 'next to a run code',
+      codes: { mcp_code: 'cd34'.repeat(16), run_code: 'ab12'.repeat(16) },
+    },
+  ])('should keep a valid MCP code $label', function ({ codes }) {
+    const message: StationRequested = { ...valid, ...codes };
+    const value: Buffer = encode(message);
+    const result: StationParseResult = parseStationRequested(value);
+
+    expect(result).toEqual({ success: true, data: message });
+  });
+
+  it.each([
+    { label: 'too short', mcp_code: 'cd34'.repeat(15) },
+    { label: 'too long', mcp_code: 'cd34'.repeat(17) },
+    { label: 'not hex', mcp_code: 'xyz9'.repeat(16) },
+    { label: 'upper-case', mcp_code: 'CD34'.repeat(16) },
+    { label: 'followed by a line break', mcp_code: `${'cd34'.repeat(16)}\n` },
+    { label: 'empty', mcp_code: '' },
+  ])('should refuse an MCP code that is $label, without printing it', function ({ mcp_code }) {
+    const value: Buffer = encode({ ...valid, mcp_code });
+    const result: StationParseResult = parseStationRequested(value);
+
+    expect(result).toEqual({
+      success: false,
+      reason: 'schema',
+      detail: `✖ ${NOT_A_CODE}\n  → at mcp_code`,
+    });
+  });
+
   it.each([null, Buffer.alloc(0)])('should reject %j as empty', function (value) {
     expect(parseStationRequested(value)).toMatchObject({ success: false, reason: 'empty' });
   });
@@ -174,6 +206,8 @@ describe('parseStationRequested', function () {
     ['an organization that ends with a dash', { ...valid, organization: 'grey-' }],
     ['an organization with a slash', { ...valid, organization: 'grey-mother/forge' }],
     ['an organization that would break the Job template', { ...valid, organization: 'a\nx: y' }],
+    ['a null mcp_code', { ...valid, mcp_code: null }],
+    ['a numeric mcp_code', { ...valid, mcp_code: 42 }],
   ])('should reject %s as schema', function (_name, value) {
     const result = parseStationRequested(encode(value));
 

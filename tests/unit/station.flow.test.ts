@@ -408,6 +408,20 @@ describe('createStationFlow', function () {
       expect(logged).not.toContain(planRun.run_code);
     });
 
+    it('should ask for the budget of a run with only an MCP code, and not log the code', async function () {
+      const mcpRun: StationRequested = { ...message, mcp_code: 'cd34'.repeat(16) };
+      const result: Promise<void> = flow(mcpRun, ctx);
+
+      await expect(result).resolves.toBeUndefined();
+      expect(getBudget).toHaveBeenCalledTimes(1);
+      expect(createForStation).toHaveBeenCalledExactlyOnceWith(mcpRun);
+
+      const logged: string = JSON.stringify(logger.info.mock.calls);
+
+      expect(logged).toContain(runId);
+      expect(logged).not.toContain(mcpRun.mcp_code);
+    });
+
     it('should skip the budget check when it is off, as before', async function () {
       const off: StationFlow = gatedFlow(sleep);
       const result: Promise<void> = off(message, ctx);
