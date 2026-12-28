@@ -86,7 +86,7 @@ Every worker Job starts from a Job manifest (a `batch/v1` Job): containers, reso
 nodeSelector, tolerations, volumes and so on go there. In Grey-Mother it is the template the
 [agent](https://github.com/Grey-Mother/agent) chart publishes, and its
 [docs/job-template.md](https://github.com/Grey-Mother/agent/blob/main/docs/job-template.md) is the
-contract. The template describes the whole pod and leaves six text placeholders for the run. The
+contract. The template describes the whole pod and leaves seven text placeholders for the run. The
 controller fills them from the `station.requested` message:
 
 | Placeholder      | Filled with                                                                                                 |
@@ -97,6 +97,7 @@ controller fills them from the `station.requested` message:
 | `__GITHUB_ORG__` | The message's `organization`, in lower case: the GitHub organization the ticket belongs to.                 |
 | `__MODEL__`      | The key `default-model` of the template's ConfigMap, a file next to the template. A message names no model. |
 | `__RUN_CODE__`   | The message's `run_code`, which only a run on its creator's AI plan has. Empty for a LiteLLM run.           |
+| `__MCP_CODE__`   | The message's `mcp_code`, which opens the run's MCP servers in forge. Empty when the message has none.      |
 
 Each value the template uses is checked before it is pasted in, so none can change the structure
 of the Job. The check is the contract's pattern, narrowed to what Kubernetes accepts where the
@@ -111,6 +112,11 @@ The run code is the exception: a message with a `run_code` and a template withou
 fail the Job's creation, so a run on a plan cannot spend on LiteLLM unnoticed. The message is not
 committed, and starts once the template has the placeholder. A LiteLLM run still works with such a
 template. The debug route always fills the run code in empty.
+
+A template without `__MCP_CODE__` is not an error, also when the message has an `mcp_code`: the run
+starts without forge's MCP servers, and nothing is logged about it. The debug route always fills the
+MCP code in empty. Deploy this version of the controller before an agent chart that has the
+placeholder: an older controller refuses that template, and then no run starts.
 
 `__GITHUB_ORG__` is how a run reaches its own organization's Secrets and ConfigMaps and no other:
 the template writes it after a prefix it fixes, as in `secretName: github-app-__GITHUB_ORG__`, so
@@ -183,7 +189,8 @@ Concurrency step 3 (Create) from the design: one worker Job per run, safe to rep
 - `src/runner/job-creator.ts`: `JobCreator.createForStation(message)` takes a parsed
   `station.requested` message and rejects a run id that is not a UUID (`BadRequestError`). It then
   builds the worker Job from the Job template, filling its placeholders with `templateValuesFor`
-  (run id, agent type, ticket id, run code, and the template's `default-model`, read for every Job). It adds
+  (run id, agent type, ticket id, run code, MCP code, and the template's `default-model`, read for
+  every Job). It adds
   the `<prefix>/run-id` label on the Job and pod and sets `activeDeadlineSeconds` from its config,
   so a pod that never starts fails instead of holding a worker slot. It sets nothing on a `worker`
   container: the agent's template has none, and its own `prepare` and `agent` containers read the
@@ -277,7 +284,9 @@ Consumer lag alerts must cover both groups. Deploy this version before forge-api
   and `organization` (the login of the ticket's GitHub organization, in either case: what the
   template's `__GITHUB_ORG__` takes once lowered). All are required. `run_code` (64 lower-case hex
   characters) is optional: only a run on its creator's AI plan has one. It is a secret, and is never
-  logged. Other fields are ignored. The ticket
+  logged. `mcp_code` (64 lower-case hex characters) is optional too: it opens the run's MCP servers
+  in forge. It is also a secret that is never logged, and it changes neither the consumer group nor
+  the budget check. Other fields are ignored. The ticket
   check looks the ticket up by `ticket_id`; `ticket_key` is logged. Example:
 
   ```json
