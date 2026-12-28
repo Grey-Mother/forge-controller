@@ -360,12 +360,16 @@ describe('JobCreator', function () {
 
       beforeEach(function () {
         const template: string = readFileSync(AGENT_TEMPLATE, 'utf8').replace(MCP_CODE_LINE, '');
+        const root: string = tmpdir();
+        const prefix: string = join(root, 'job-creator-');
 
-        directory = mkdtempSync(join(tmpdir(), 'job-creator-'));
+        directory = mkdtempSync(prefix);
         const templatePath: string = join(directory, 'job.yaml');
+        const olderRepository: JobsRepository = repositoryFor(templatePath);
+        const olderConfig: JobCreatorConfig = config();
 
         writeFileSync(templatePath, template);
-        older = new JobCreator(repositoryFor(templatePath), config());
+        older = new JobCreator(olderRepository, olderConfig);
       });
 
       afterEach(function () {
