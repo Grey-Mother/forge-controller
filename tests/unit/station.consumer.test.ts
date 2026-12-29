@@ -13,9 +13,12 @@ import { BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobCreator } from '../../src/runner/job-creator';
 import { CapacityGate } from '../../src/runner/capacity';
 import { register } from 'prom-client';
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
+import { inspect } from 'util';
 import { join } from 'path';
+import { tmpdir } from 'os';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 const { logger, kafka } = vi.hoisted(() => {
@@ -1071,6 +1074,34 @@ describe('The two consumer groups over one real flow', function () {
 
     return repository;
   }
+
+  it.each([{ placeholder: '__RUN_CODE__' }, { placeholder: '__MCP_CODE__' }])(
+    'should not log any part of a code when the YAML breaks next to $placeholder',
+    async function ({ placeholder }) {
+      const path: string = join(mkdtempSync(join(tmpdir(), 'job-template-')), 'job.yaml');
+      const line: string = `value: "${placeholder}"`;
+      const template: string = readFileSync(AGENT_TEMPLATE, 'utf8');
+
+      writeFileSync(path, template.replace(line, `value: *${placeholder}`));
+
+      const createNamespacedJob: CreateJob = vi.fn(async ({ body }) => body);
+      const repository: JobsRepository = buildRepository(createNamespacedJob, () => path);
+      const handler: Consumer.StationRequestedHandler = handlerFor(
+        Consumer.PLAN_ROLE,
+        planCommit,
+        flowOver(repository),
+      );
+      const run: EachMessagePayload = payload({ ...valid, run_code: RUN_CODE, mcp_code: MCP_CODE });
+
+      const err: unknown = await handler.handle(run).catch((reason: unknown) => reason);
+      const logged: string = inspect([logger.error.mock.calls, err], { depth: null });
+
+      expect(logged).toContain(`unidentified alias "${placeholder}"`);
+      expect(logged).toMatch(/\(\d+:\d+\)/);
+      expect(logged).not.toMatch(/(ab12){2}|(cd34){2}/);
+      expect(createNamespacedJob).not.toHaveBeenCalled();
+    },
+  );
 
   it('should not commit a plan run while the template is an older one, then start it', async function () {
     let templatePath: string = OLDER_TEMPLATE;
