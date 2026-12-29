@@ -2,13 +2,13 @@ import { loadJobTemplate, TemplateValues } from '../../src/integrations/k8s/k8s.
 import { StationConsumerRole, StationConsumer } from '../../src/runner/runner.types';
 import { Ticket } from '../../src/integrations/forge-api/forge-api.client';
 import { Budget } from '../../src/integrations/forge-api/forge-api.types';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { createStationFlow } from '../../src/runner/station.flow';
 import { JobCreatorConfig } from '../../src/runner/runner.types';
 import { KafkaJSError, type EachMessagePayload } from 'kafkajs';
 import * as Consumer from '../../src/runner/station.consumer';
 import { MemoryJobs, memoryJobs } from '../utils/memory-jobs';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { BudgetCheck } from '../../src/runner/budget-check';
 import { BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobCreator } from '../../src/runner/job-creator';
@@ -1078,7 +1078,8 @@ describe('The two consumer groups over one real flow', function () {
   it.each([{ placeholder: '__RUN_CODE__' }, { placeholder: '__MCP_CODE__' }])(
     'should not log any part of a code when the YAML breaks next to $placeholder',
     async function ({ placeholder }) {
-      const prefix: string = join(tmpdir(), 'job-template-');
+      const root: string = tmpdir();
+      const prefix: string = join(root, 'job-template-');
       const directory: string = mkdtempSync(prefix);
       const path: string = join(directory, 'job.yaml');
       const template: string = readFileSync(AGENT_TEMPLATE, 'utf8');
