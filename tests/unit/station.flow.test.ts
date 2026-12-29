@@ -8,13 +8,17 @@ import { createStationFlow } from '../../src/runner/station.flow';
 import { JobCreatorConfig } from '../../src/runner/runner.types';
 import { StationJobResult } from '../../src/runner/runner.types';
 import { MemoryJobs, memoryJobs } from '../utils/memory-jobs';
+import { Run } from '../../src/integrations/forge-api/forge-api.types';
+import { RunRequest } from '../../src/runner/runner.types';
 import { BudgetCheck } from '../../src/runner/budget-check';
 import { JobCreator } from '../../src/runner/job-creator';
 import { ConflictError } from '../../src/helpers/errors';
 import { CapacityGate } from '../../src/runner/capacity';
 import { jobName } from '../../src/runner/job-name';
+import { RunCheck } from '../../src/runner/run-check';
 import { Sleep } from '../../src/runner/sleep';
 import { waiting } from '../utils/metrics';
+import { V1Job } from '@kubernetes/client-node';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 
@@ -43,6 +47,8 @@ describe('createStationFlow', function () {
   let countRunning: Mock<() => Promise<number>>;
   let sleep: Mock<(ms: number, signal?: AbortSignal) => Promise<void>>;
   let createForStation: Mock<(message: StationRequested) => Promise<StationJobResult>>;
+  let isOpen: Mock<(request: RunRequest, signal: AbortSignal) => Promise<boolean>>;
+  let deleteRunning: Mock<(runId: string) => Promise<string[]>>;
   let flow: StationFlow;
 
   // NOTE: a real gate over the stubbed count; sleepFn omitted means the production sleep.
@@ -56,7 +62,9 @@ describe('createStationFlow', function () {
     const gated: StationFlow = createStationFlow({
       ticketCheck: { waitForTicket },
       capacity,
+      runCheck: { isOpen },
       jobCreator: { createForStation },
+      jobs: { deleteRunning },
       retryIntervalMs: RETRY_INTERVAL_MS,
     });
 
@@ -85,6 +93,8 @@ describe('createStationFlow', function () {
     countRunning = vi.fn().mockResolvedValue(ROOM);
     sleep = vi.fn().mockResolvedValue(undefined);
     createForStation = vi.fn().mockResolvedValue({ name: 'gm-42-build-1', created: true });
+    isOpen = vi.fn().mockResolvedValue(true);
+    deleteRunning = vi.fn().mockResolvedValue([]);
     flow = gatedFlow(sleep);
   });
 
@@ -246,7 +256,9 @@ describe('createStationFlow', function () {
         ticketCheck: { waitForTicket },
         budgetCheck,
         capacity,
+        runCheck: { isOpen },
         jobCreator: { createForStation },
+        jobs: { deleteRunning },
         retryIntervalMs: RETRY_INTERVAL_MS,
         sleepFn: sleep,
       });
@@ -454,7 +466,9 @@ describe('createStationFlow', function () {
       const restarted: StationFlow = createStationFlow({
         ticketCheck: { waitForTicket },
         capacity,
+        runCheck: { isOpen },
         jobCreator,
+        jobs,
         retryIntervalMs: RETRY_INTERVAL_MS,
       });
 
@@ -543,6 +557,196 @@ describe('createStationFlow', function () {
 
       await expect(result).rejects.toBeInstanceOf(ConflictError);
       expect(jobs.store.size).toBe(1);
+    });
+  });
+
+  describe('with the real RunCheck and JobCreator', function () {
+    const ENDED_LOG: string = 'Run has ended; no worker Job is left running';
+    const NO_ANSWER: ForgeApiError = new ForgeApiError(
+      'forge-api did not answer the ticket lookup',
+    );
+
+    let jobs: MemoryJobs;
+    let name: string;
+    let running: Run;
+    let failed: Run;
+    let getRun: Mock<() => Promise<Run | undefined>>;
+    let checked: StationFlow;
+
+    // NOTE: as after a pod restart; only the Jobs and forge-api's answers are kept.
+    function restartedFlow(sleepFn?: Sleep): StationFlow {
+      const capacity: CapacityGate = new CapacityGate(
+        { countRunning },
+        { maxWorkers: MAX_WORKERS, retryIntervalMs: RETRY_INTERVAL_MS },
+        sleep,
+      );
+
+      const jobCreator: JobCreator = new JobCreator(jobs, {
+        ttlSecondsAfterFinished: 3600,
+        activeDeadlineSeconds: 3600,
+        defaultModel: (): string => 'claude-opus-5-5',
+      });
+
+      const runCheck: RunCheck = new RunCheck(
+        { getRun },
+        { retryIntervalMs: RETRY_INTERVAL_MS },
+        sleepFn,
+      );
+
+      const restarted: StationFlow = createStationFlow({
+        ticketCheck: { waitForTicket },
+        capacity,
+        runCheck,
+        jobCreator,
+        jobs,
+        retryIntervalMs: RETRY_INTERVAL_MS,
+      });
+
+      return restarted;
+    }
+
+    beforeEach(function () {
+      jobs = memoryJobs('forge');
+      name = jobName({ runId, ticket: 'GM-42', station: 'build', attempt: 1 });
+      running = { id: runId, status: 'running' };
+      failed = { id: runId, status: 'failed' };
+      getRun = vi.fn().mockResolvedValue(running);
+      checked = restartedFlow(sleep);
+    });
+
+    it('should check the run after the capacity wait and again after the create', async function () {
+      await checked(message, ctx);
+
+      const order: number[] = [waitForTicket, countRunning, getRun, jobs.create, getRun].map(
+        (mock, index): number => mock.mock.invocationCallOrder[index === 4 ? 1 : 0],
+      );
+
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(getRun).toHaveBeenCalledTimes(2);
+      expect(getRun).toHaveBeenCalledWith(ticketId, runId, REQUEST_ID, controller.signal);
+      expect(jobs.deleteRunning).not.toHaveBeenCalled();
+      expect([...jobs.store.keys()]).toEqual([name]);
+    });
+
+    it('should create no Job when the run ends during the capacity wait', async function () {
+      countRunning.mockResolvedValueOnce(MAX_WORKERS);
+      sleep.mockImplementation(async (): Promise<void> => {
+        getRun.mockResolvedValue(failed);
+      });
+
+      await expect(checked(message, ctx)).resolves.toBeUndefined();
+      expect(getRun).toHaveBeenCalledTimes(1);
+      expect(jobs.create).not.toHaveBeenCalled();
+      expect(logger.info).toHaveBeenCalledWith(
+        { ticketId, runId, requestId: REQUEST_ID, jobs: [] },
+        ENDED_LOG,
+      );
+    });
+
+    it('should delete the new Job when the run ends between the first check and the create', async function () {
+      getRun.mockResolvedValueOnce(running).mockResolvedValueOnce(failed);
+
+      await expect(checked(message, ctx)).resolves.toBeUndefined();
+      expect(jobs.create).toHaveBeenCalledTimes(1);
+      expect(jobs.store.size).toBe(0);
+      expect(logger.info).toHaveBeenCalledWith(
+        { ticketId, runId, requestId: REQUEST_ID, jobs: [name] },
+        ENDED_LOG,
+      );
+    });
+
+    it.each([
+      { label: 'first', answered: 0 },
+      { label: 'second', answered: 1 },
+    ])(
+      'should ask again when forge-api fails at the $label check, and keep one Job',
+      async function ({ answered }) {
+        for (let i: number = 0; i < answered; i += 1) getRun.mockResolvedValueOnce(running);
+
+        getRun.mockRejectedValueOnce(NO_ANSWER);
+
+        await expect(checked(message, ctx)).resolves.toBeUndefined();
+        expect(sleep).toHaveBeenCalledExactlyOnceWith(RETRY_INTERVAL_MS, controller.signal);
+        expect(getRun).toHaveBeenCalledTimes(3);
+        expect(jobs.create).toHaveBeenCalledTimes(1);
+        expect([...jobs.store.keys()]).toEqual([name]);
+      },
+    );
+
+    it('should reject when the delete fails, and clean up on the redelivery', async function () {
+      const error: Error = new Error('Kubernetes API unavailable');
+
+      getRun.mockResolvedValueOnce(running).mockResolvedValue(failed);
+      jobs.deleteRunning.mockRejectedValueOnce(error);
+
+      await expect(checked(message, ctx)).rejects.toBe(error);
+      expect([...jobs.store.keys()]).toEqual([name]);
+
+      await expect(restartedFlow(sleep)(message, ctx)).resolves.toBeUndefined();
+      expect(jobs.store.size).toBe(0);
+      expect(jobs.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('should delete the leftover Job when a restart comes before the second check', async function () {
+      const reason: Error = new Error('shutdown');
+
+      // NOTE: the shutdown lands during the create, so the Job exists and the second check never asks.
+      getRun.mockImplementationOnce(async (): Promise<Run> => running);
+      jobs.create.mockImplementationOnce(async (job: V1Job): Promise<V1Job> => {
+        jobs.store.set(name, job);
+        controller.abort(reason);
+
+        return job;
+      });
+
+      await expect(checked(message, ctx)).rejects.toBe(reason);
+      expect([...jobs.store.keys()]).toEqual([name]);
+
+      const redelivery: FlowContext = { ...ctx, signal: new AbortController().signal };
+
+      getRun.mockResolvedValue(failed);
+
+      await expect(restartedFlow(sleep)(message, redelivery)).resolves.toBeUndefined();
+      expect(jobs.store.size).toBe(0);
+      expect(jobs.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('should create nothing when the signal fires as the first check answers', async function () {
+      const reason: Error = new Error('rebalance');
+
+      getRun.mockImplementation(async (): Promise<Run> => {
+        controller.abort(reason);
+
+        return running;
+      });
+
+      await expect(checked(message, ctx)).rejects.toBe(reason);
+      expect(jobs.create).not.toHaveBeenCalled();
+    });
+
+    it('should stop and keep the Job when the signal fires while the second check waits', async function () {
+      const reason: Error = new Error('rebalance');
+      // NOTE: the production sleep, which wraps the abort reason in an AbortError.
+      const waitingFlow: StationFlow = restartedFlow();
+
+      getRun.mockResolvedValueOnce(running).mockRejectedValue(NO_ANSWER);
+
+      const handling: Promise<void> = waitingFlow(message, ctx);
+      const stopped: Promise<void> = expect(handling).rejects.toMatchObject({
+        name: 'AbortError',
+        cause: reason,
+      });
+
+      await vi.waitFor(() =>
+        expect(logger.info).toHaveBeenCalledWith(
+          { ticketId, runId, requestId: REQUEST_ID },
+          `forge-api unavailable; retrying the run check in ${RETRY_INTERVAL_MS}ms`,
+        ),
+      );
+
+      controller.abort(reason);
+      await stopped;
+      expect([...jobs.store.keys()]).toEqual([name]);
     });
   });
 });

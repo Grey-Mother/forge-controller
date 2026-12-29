@@ -10,14 +10,16 @@ export interface MemoryJobs {
   buildWorkerJob: Mock<(spec: WorkerJobSpec) => V1Job>;
   create: Mock<(job: V1Job) => Promise<V1Job>>;
   get: Mock<(name: string) => Promise<V1Job | undefined>>;
+  deleteRunning: Mock<(runId: string) => Promise<string[]>>;
 }
 
 // NOTE: create checks and inserts with no await between, as the API server's AlreadyExists does.
 export function memoryJobs(labelPrefix: string): MemoryJobs {
   const store: Map<string, V1Job> = new Map();
+  const keys: LabelKeys = labelKeys(labelPrefix);
   const jobs: MemoryJobs = {
     store,
-    labels: labelKeys(labelPrefix),
+    labels: keys,
     buildWorkerJob: vi.fn(({ name, labels }: WorkerJobSpec): V1Job => {
       const job: V1Job = { metadata: { name, labels } };
 
@@ -36,6 +38,19 @@ export function memoryJobs(labelPrefix: string): MemoryJobs {
       const job: V1Job | undefined = store.get(name);
 
       return job;
+    }),
+    // NOTE: every stored Job counts as running.
+    deleteRunning: vi.fn(async (runId: string): Promise<string[]> => {
+      const names: string[] = [...store.keys()].filter((name: string): boolean => {
+        const label: string | undefined = store.get(name)?.metadata?.labels?.[keys.RUN_ID];
+        const matched: boolean = label === runId.toLowerCase();
+
+        return matched;
+      });
+
+      for (const name of names) store.delete(name);
+
+      return names;
     }),
   };
 

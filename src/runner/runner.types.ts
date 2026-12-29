@@ -4,7 +4,9 @@ import type { MalformedReason } from './station.message';
 import type { BudgetCheck } from './budget-check';
 import type { TicketCheck, TicketRequest } from './ticket-check';
 import type { JobCreator } from './job-creator';
+import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import type { CapacityGate } from './capacity';
+import type { RunCheck } from './run-check';
 import type { Sleep } from './sleep';
 
 // NOTE: the same run always maps to the same Job name.
@@ -38,7 +40,9 @@ export interface StationFlowDeps {
   // NOTE: absent while RUNNER_BUDGET_CHECK_ENABLED is false, so the flow skips the budget check.
   budgetCheck?: Pick<BudgetCheck, 'isAllowed'>;
   capacity: Pick<CapacityGate, 'waitForCapacity'>;
+  runCheck: Pick<RunCheck, 'isOpen'>;
   jobCreator: Pick<JobCreator, 'createForStation'>;
+  jobs: Pick<JobsRepository, 'deleteRunning'>;
   // NOTE: the wait before the ticket and the budget are checked again after the budget said no.
   retryIntervalMs: number;
   sleepFn?: Sleep;

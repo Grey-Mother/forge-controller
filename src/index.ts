@@ -15,6 +15,7 @@ import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
 import { StationFlow, PLAN_ROLE } from './runner/station.consumer';
 import { createCommandConsumer } from './runner/command.consumer';
 import { JobCreator } from './runner/job-creator';
+import { RunCheck } from './runner/run-check';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
@@ -44,12 +45,15 @@ function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
     forgeApi,
   );
 
+  const runCheck: RunCheck = new RunCheck(forgeApi, retry);
   const config: JobCreatorConfig = jobCreatorConfig();
   const jobCreator: JobCreator = new JobCreator(jobs, config);
   const deps: StationFlowDeps = {
     ticketCheck,
     capacity,
+    runCheck,
     jobCreator,
+    jobs,
     retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS,
     ...(budgetCheck && { budgetCheck }),
   };

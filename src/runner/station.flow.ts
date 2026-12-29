@@ -1,4 +1,4 @@
-import { StationFlowDeps, StationJobLog, StationJobResult } from './runner.types';
+import { StationFlowDeps, StationJobLog, StationJobResult, RunRequest } from './runner.types';
 import { Ticket } from '../integrations/forge-api/forge-api.client';
 import { TicketRequest, TicketWaitOptions } from './ticket-check';
 import { isOnAiPlan, StationRequested } from './station.message';
@@ -72,7 +72,24 @@ async function validate(
   }
 }
 
-// NOTE: resolving commits the offset: only once the run's Job exists, or the ticket is gone.
+// NOTE: an ended run's Job is deleted at both checks: a restart after the create may have left one.
+async function isRunOpen(
+  { runCheck, jobs }: StationFlowDeps,
+  request: RunRequest,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const open: boolean = await runCheck.isOpen(request, signal);
+
+  if (open) return true;
+
+  const deleted: string[] = await jobs.deleteRunning(request.runId);
+
+  logger.info({ ...request, jobs: deleted }, 'Run has ended; no worker Job is left running');
+
+  return false;
+}
+
+// NOTE: resolving commits the offset: only once the run's Job exists, or the ticket is gone or the run ended.
 export function createStationFlow(deps: StationFlowDeps): StationFlow {
   const { capacity, jobCreator }: StationFlowDeps = deps;
 
@@ -84,12 +101,21 @@ export function createStationFlow(deps: StationFlowDeps): StationFlow {
     if (!found) return;
 
     await capacity.waitForCapacity(capacityWait);
-    // NOTE: an abort that lands as the gate admits must not start a worker no one will commit.
+
+    const run: RunRequest = { ...request, runId: message.run_id };
+    const open: boolean = await isRunOpen(deps, run, signal);
+
+    if (!open) return;
+
+    // NOTE: an abort that lands as the run check answers must not start a worker no one will commit.
     signal.throwIfAborted();
 
     const result: StationJobResult = await jobCreator.createForStation(message);
     const log: StationJobLog = jobLog(message, requestId, result);
 
     logger.info(log, 'Worker Job exists');
+
+    // NOTE: a stop handled before the create found no Job, so only this check can remove the new one.
+    await isRunOpen(deps, run, signal);
   };
 }
