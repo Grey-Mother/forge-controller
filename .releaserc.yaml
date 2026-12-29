@@ -1,0 +1,4 @@
+# The rest is semantic-release's defaults. The agents' pull requests are titled "[agent] feat: ...",
+# which the default pattern does not read as a feat, so they would release nothing.
+parserOpts:
+  headerPattern: '^(?:\[agent\] )?(\w*)(?:\((.*)\))?: (.*)$'
