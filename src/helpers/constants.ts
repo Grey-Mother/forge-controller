@@ -35,6 +35,13 @@ export const StationConsumers = {
   PLAN: 'station-requested-plan',
 } as const;
 
+export const Commands = {
+  STOP: 'stop',
+  TYPE_MAX_LENGTH: 63,
+  REASON_MAX_LENGTH: 200,
+  ATTEMPT_MAX: 1000,
+} as const;
+
 export const WorkerJob = {
   // NOTE: the job-name label Kubernetes puts on the pod caps the Job name at 63 characters.
   NAME_MAX_LENGTH: 63,

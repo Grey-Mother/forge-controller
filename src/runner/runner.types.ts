@@ -1,5 +1,6 @@
 import type { Client } from '../helpers/graceful-shutdown';
-import type { StationRequested } from './station.message';
+import type { StationParseFailure, StationRequested } from './station.message';
+import type { MalformedReason } from './station.message';
 import type { BudgetCheck } from './budget-check';
 import type { TicketCheck } from './ticket-check';
 import type { JobCreator } from './job-creator';
@@ -47,6 +48,31 @@ export interface StationConsumerRole {
 }
 
 export type StationConsumer = { run(): Promise<void> } & Client;
+
+export type JsonParseResult = { success: true; json: unknown } | StationParseFailure;
+
+// NOTE: a `stop` on the commands topic; every field but run_id is only logged.
+export interface StopCommand {
+  run_id: string;
+  ticket_id?: string;
+  ticket_key?: string;
+  station?: string;
+  attempt?: number;
+  reason?: string;
+}
+
+// NOTE: a metric label, so a type forge added later is only ever `unknown`.
+export type CommandType = 'stop' | 'unknown';
+
+export interface MalformedCommand {
+  kind: 'malformed';
+  type: CommandType;
+  reason: MalformedReason;
+  detail: string;
+}
+
+export type CommandParseResult =
+  { kind: 'stop'; data: StopCommand } | { kind: 'unknown_type'; type: string } | MalformedCommand;
 
 export interface StationJobLog {
   job: string;
