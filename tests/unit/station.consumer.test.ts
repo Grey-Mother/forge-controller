@@ -2,6 +2,7 @@ import { loadJobTemplate, TemplateValues } from '../../src/integrations/k8s/k8s.
 import { StationConsumerRole, StationConsumer } from '../../src/runner/runner.types';
 import { Ticket } from '../../src/integrations/forge-api/forge-api.client';
 import { Budget } from '../../src/integrations/forge-api/forge-api.types';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { createStationFlow } from '../../src/runner/station.flow';
 import { JobCreatorConfig } from '../../src/runner/runner.types';
@@ -15,7 +16,9 @@ import { CapacityGate } from '../../src/runner/capacity';
 import { register } from 'prom-client';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
+import { inspect } from 'util';
 import { join } from 'path';
+import { tmpdir } from 'os';
 
 // logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
 const { logger, kafka } = vi.hoisted(() => {
@@ -1071,6 +1074,41 @@ describe('The two consumer groups over one real flow', function () {
 
     return repository;
   }
+
+  it.each([{ placeholder: '__RUN_CODE__' }, { placeholder: '__MCP_CODE__' }])(
+    'should not log any part of a code when the YAML breaks next to $placeholder',
+    async function ({ placeholder }) {
+      const root: string = tmpdir();
+      const prefix: string = join(root, 'job-template-');
+      const directory: string = mkdtempSync(prefix);
+      const path: string = join(directory, 'job.yaml');
+      const template: string = readFileSync(AGENT_TEMPLATE, 'utf8');
+      const broken: string = template.replace(`value: "${placeholder}"`, `value: *${placeholder}`);
+      writeFileSync(path, broken);
+
+      const createNamespacedJob: CreateJob = vi.fn(async ({ body }) => body);
+      const repository: JobsRepository = buildRepository(createNamespacedJob, () => path);
+      const flow: Consumer.StationFlow = flowOver(repository);
+      const handler: Consumer.StationRequestedHandler = handlerFor(
+        Consumer.PLAN_ROLE,
+        planCommit,
+        flow,
+      );
+
+      const run: EachMessagePayload = payload({ ...valid, run_code: RUN_CODE, mcp_code: MCP_CODE });
+      const err: unknown = await handler.handle(run).catch((reason: unknown) => reason);
+      const logged: string = inspect([logger.error.mock.calls, err], { depth: null });
+      rmSync(directory, { recursive: true });
+
+      expect(err).toMatchObject({
+        message: `Flow failed: Cannot read the worker Job template at '${path}'`,
+      });
+      expect(logged).toContain(`unidentified alias "${placeholder}"`);
+      expect(logged).toMatch(/\(\d+:\d+\)/);
+      expect(logged).not.toMatch(/(ab12){2}|(cd34){2}/);
+      expect(createNamespacedJob).not.toHaveBeenCalled();
+    },
+  );
 
   it('should not commit a plan run while the template is an older one, then start it', async function () {
     let templatePath: string = OLDER_TEMPLATE;

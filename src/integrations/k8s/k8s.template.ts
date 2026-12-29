@@ -216,6 +216,38 @@ export function fillJobTemplate(text: string, values: TemplateValues): string {
   return text.replace(ANY_PLACEHOLDER, (token) => values[BY_TOKEN.get(token)!.value]);
 }
 
+function parseTemplate(path: string, text: string): V1Job {
+  try {
+    const template: V1Job = loadYaml<V1Job>(text);
+
+    return template;
+  } catch (err) {
+    throw new Error(`Cannot read the worker Job template at '${path}'`, { cause: err });
+  }
+}
+
+// NOTE: no cause: the parser's error holds the filled text, so the run's codes.
+function parseFilledTemplate(path: string, text: string): V1Job {
+  try {
+    const template: V1Job = loadYaml<V1Job>(text);
+
+    return template;
+  } catch (err) {
+    const line: string = errorLine(err);
+    const message: string = `The worker Job template at '${path}' is not valid YAML once filled in${line}`;
+
+    throw new Error(message);
+  }
+}
+
+// NOTE: the parser counts lines from 0.
+function errorLine(err: unknown): string {
+  const { mark }: { mark?: { line: number } } = Object(err);
+  const line: string = mark ? ` (line ${mark.line + 1})` : '';
+
+  return line;
+}
+
 /**
  * Reads the worker Job template: a batch/v1 Job manifest, mounted from a ConfigMap in the cluster
  * (K8S_JOB_TEMPLATE_PATH). It is the base of every worker Job; JobsRepository.buildWorkerJob
@@ -223,9 +255,8 @@ export function fillJobTemplate(text: string, values: TemplateValues): string {
  * to the next run once kubelet refreshes the mount (about a minute; not with a subPath mount).
  * Startup also reads it once, so a bad template at deploy time stops the process.
  *
- * With `values`, the template's placeholders are filled in first. Without them the template is
- * read as it is, placeholders included: enough to check that it is a Job and that it has no
- * placeholder this code cannot fill.
+ * Without `values` the template is read as it is, placeholders included: enough to check that it
+ * is a Job and that it has no placeholder this code cannot fill.
  */
 export function loadJobTemplate(path: string, values?: TemplateValues): V1Job {
   let text: string;
@@ -236,18 +267,15 @@ export function loadJobTemplate(path: string, values?: TemplateValues): V1Job {
     throw new Error(`Cannot read the worker Job template at '${path}'`, { cause: err });
   }
 
-  // Not inside the try below: its own message says which value or placeholder is wrong.
-  if (values) text = fillJobTemplate(text, values);
-  // Startup reads the template this way: an unknown placeholder stops the process then, instead
-  // of failing every run later.
-  else placeholdersIn(text);
+  // NOTE: at startup, so an unknown placeholder stops the process instead of failing every run.
+  if (!values) placeholdersIn(text);
 
-  let template: V1Job;
+  // NOTE: parsed unfilled first, so a syntax error quotes placeholders and never a run's codes.
+  let template: V1Job = parseTemplate(path, text);
 
-  try {
-    template = loadYaml<V1Job>(text);
-  } catch (err) {
-    throw new Error(`Cannot read the worker Job template at '${path}'`, { cause: err });
+  if (values) {
+    const filled: string = fillJobTemplate(text, values);
+    template = parseFilledTemplate(path, filled);
   }
 
   if (template?.apiVersion !== 'batch/v1' || template.kind !== 'Job')

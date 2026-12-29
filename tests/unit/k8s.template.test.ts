@@ -325,6 +325,25 @@ describe("loadJobTemplate with a run's values", function () {
     expect(loadJobTemplate(AGENT_TEMPLATE).metadata?.name).toBe('__RUN_ID__');
   });
 
+  it.each([
+    { placeholder: '__RUN_CODE__', values: { runCode: 'ab12'.repeat(16) } },
+    { placeholder: '__MCP_CODE__', values: { mcpCode: 'cd34'.repeat(16) } },
+  ])(
+    'should give only the line when the YAML breaks next to $placeholder once filled in',
+    function ({ placeholder, values }) {
+      const path: string = write(`x__TICKET_ID__: "${placeholder}"\nx: 1\n`);
+      const filled: TemplateValues = { ...VALUES, ticketId: '', ...values };
+      const error: Error = new Error(
+        `The worker Job template at '${path}' is not valid YAML once filled in (line 2)`,
+      );
+
+      expect(() => loadJobTemplate(path, filled)).toThrow(error);
+      expect(() => loadJobTemplate(path, filled)).not.toThrow(
+        expect.objectContaining({ cause: expect.anything() }),
+      );
+    },
+  );
+
   it('should say which value is wrong, not that the template cannot be read', function () {
     expect(() => loadJobTemplate(AGENT_TEMPLATE, { ...VALUES, model: '' })).toThrow(
       'Cannot fill __MODEL__',
