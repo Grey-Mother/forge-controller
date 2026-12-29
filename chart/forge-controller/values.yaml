@@ -3,6 +3,8 @@
 # Prerequisites. The chart installs neither:
 #   - A Kafka cluster the controller can reach. Set kafka.brokers; the chart refuses to install
 #     without it.
+#   - The topic of kafka.stationCommandsTopic, unless the cluster creates topics by itself. The
+#     controller does not start without it while runner.commandConsumerEnabled is true.
 #   - The ConfigMap with the Job template, in the release's namespace (see jobs.templateConfigMap).
 #     The controller pod cannot start without it.
 #   - forge-api (greymother-api), reachable from the release's namespace. Set forgeApi.url; the
@@ -26,7 +28,7 @@ imagePullSecrets: []
 nameOverride: ''
 fullnameOverride: ''
 
-# Replicas share the two Kafka consumer groups, so each request is taken by one of them.
+# Replicas share the three Kafka consumer groups, so each message is taken by one of them.
 replicaCount: 1
 
 # trace, debug, info, warn, error or fatal.
@@ -42,6 +44,8 @@ kafka:
   heartbeatIntervalMs: 10000
   # The topic the controller consumes; one message asks for one worker Job.
   stationRequestedTopic: forge.station.requested
+  # The topic of the commands for running workers; a stop deletes the worker Job of its run.
+  stationCommandsTopic: forge.station.commands
 
 # forge-api (greymother-api), asked whether a request's ticket exists, and with
 # runner.budgetCheckEnabled whether the budget allows it, before its Job is created.
@@ -66,6 +70,9 @@ runner:
   # Consume forge.station.requested: each request whose ticket exists gets a worker Job once
   # there is room under maxWorkers.
   stationConsumerEnabled: false
+  # Consume forge.station.commands, whatever stationConsumerEnabled is. false: a stop deletes no
+  # Job, and the topic need not exist.
+  commandConsumerEnabled: true
   # After the ticket check, ask forge-api's GET /v1/budget, and wait while it does not allow more
   # runs. Keep it false until forge-api serves that endpoint (GM-035).
   budgetCheckEnabled: false
@@ -84,8 +91,8 @@ jobs:
   # ones by that label. After a change here, Jobs created before it are no longer counted.
   labelPrefix: forge
   managedBy: runner-controller
-  # How long the controller waits for the Kubernetes API to create, read or list Jobs before it
-  # treats the call as failed and retries.
+  # How long the controller waits for the Kubernetes API to create, read, list or delete Jobs
+  # before it treats the call as failed and retries.
   requestTimeoutMs: 10000
 
 debugRoutes:

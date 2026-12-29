@@ -19,6 +19,7 @@ const valid: Record<string, string> = {
   KAFKA_SESSION_TIMEOUT: '30000',
   KAFKA_IDLE_HEARTBEAT_INTERVAL: '3000',
   KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
+  KAFKA_STATION_COMMANDS_TOPIC: 'forge.station.commands',
   K8S_NAMESPACE: 'grey-mother',
   K8S_IN_CLUSTER: 'false',
   K8S_MANAGED_BY_LABEL: 'runner-controller',
@@ -31,6 +32,7 @@ const valid: Record<string, string> = {
   RUNNER_RETRY_INTERVAL_MS: '15000',
   RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: '3600',
   RUNNER_STATION_CONSUMER_ENABLED: 'false',
+  RUNNER_COMMAND_CONSUMER_ENABLED: 'true',
   RUNNER_BUDGET_CHECK_ENABLED: 'false',
   FORGE_API_URL: 'http://greymother-api',
   FORGE_API_TIMEOUT_MS: '5000',
@@ -98,6 +100,8 @@ describe('env: forge-api settings', function () {
     ['RUNNER_MAX_WORKERS', '-1'],
     ['KAFKA_STATION_REQUESTED_TOPIC', undefined],
     ['KAFKA_STATION_REQUESTED_TOPIC', ''],
+    ['KAFKA_STATION_COMMANDS_TOPIC', undefined],
+    ['KAFKA_STATION_COMMANDS_TOPIC', ''],
   ])('should fail fast when %s is %s', async function (key, value) {
     await expect(loadEnv({ [key]: value })).rejects.toThrow('process.exit(1)');
   });
@@ -136,6 +140,26 @@ describe('env: forge-api settings', function () {
       await expect(loadEnv({ RUNNER_BUDGET_CHECK_ENABLED: value })).rejects.toThrow(
         'process.exit(1)',
       );
+    });
+  });
+
+  describe('RUNNER_COMMAND_CONSUMER_ENABLED', function () {
+    it.each([
+      { value: 'true', expected: true },
+      { value: 'false', expected: false },
+    ])('should accept $value', async function ({ value, expected }) {
+      const loaded: unknown = await loadEnv({ RUNNER_COMMAND_CONSUMER_ENABLED: value });
+
+      expect(loaded).toMatchObject({ RUNNER_COMMAND_CONSUMER_ENABLED: expected });
+    });
+
+    it.each([
+      { label: 'missing', value: undefined },
+      { label: 'not a boolean', value: 'maybe' },
+    ])('should fail fast when it is $label', async function ({ value }) {
+      const loading: Promise<unknown> = loadEnv({ RUNNER_COMMAND_CONSUMER_ENABLED: value });
+
+      await expect(loading).rejects.toThrow('process.exit(1)');
     });
   });
 
