@@ -49,44 +49,57 @@ async function sleepOnBudget(
   }
 }
 
-// NOTE: after each budget wait the ticket is checked again, since it may be gone by then.
+// NOTE: a restart or a failed delete after the create may have left a Job of the ended run.
+async function deleteLeftJobs({ jobs }: StationFlowDeps, request: RunRequest): Promise<void> {
+  const deleted: string[] = await jobs.deleteRunning(request.runId);
+
+  logger.info({ ...request, jobs: deleted }, 'Run has ended; no worker Job is left running');
+}
+
+async function isRunOpen(
+  deps: StationFlowDeps,
+  request: RunRequest,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const open: boolean = await deps.runCheck.isOpen(request, signal);
+
+  if (!open) await deleteLeftJobs(deps, request);
+
+  return open;
+}
+
+// NOTE: after each budget wait the ticket and the run are checked again, since either may be gone by then.
 async function validate(
   deps: StationFlowDeps,
   message: StationRequested,
-  request: TicketRequest,
+  run: RunRequest,
   signal: AbortSignal,
-): Promise<Ticket | undefined> {
+): Promise<boolean> {
+  const { ticketId, requestId }: RunRequest = run;
+  const request: TicketRequest = { ticketId, requestId };
   const ticketWait: TicketWaitOptions = { signal };
 
   for (;;) {
     const found: Ticket | undefined = await deps.ticketCheck.waitForTicket(request, ticketWait);
 
-    // NOTE: TicketCheck logged the missing ticket or invalid id; commit with no Job.
-    if (!found) return undefined;
+    // NOTE: TicketCheck logged the missing ticket or invalid id; its run can have no worker.
+    if (!found) {
+      await deleteLeftJobs(deps, run);
+
+      return false;
+    }
+
+    // NOTE: before the budget and capacity waits, since a Job left running may hold the slot they wait for.
+    const open: boolean = await isRunOpen(deps, run, signal);
+
+    if (!open) return false;
 
     const allowed: boolean = await hasBudget(deps, message, request, signal);
 
-    if (allowed) return found;
+    if (allowed) return true;
 
     await sleepOnBudget(deps, signal);
   }
-}
-
-// NOTE: an ended run's Job is deleted at both checks: a restart after the create may have left one.
-async function isRunOpen(
-  { runCheck, jobs }: StationFlowDeps,
-  request: RunRequest,
-  signal: AbortSignal,
-): Promise<boolean> {
-  const open: boolean = await runCheck.isOpen(request, signal);
-
-  if (open) return true;
-
-  const deleted: string[] = await jobs.deleteRunning(request.runId);
-
-  logger.info({ ...request, jobs: deleted }, 'Run has ended; no worker Job is left running');
-
-  return false;
 }
 
 // NOTE: resolving commits the offset: only once the run's Job exists, or the ticket is gone or the run ended.
@@ -94,15 +107,15 @@ export function createStationFlow(deps: StationFlowDeps): StationFlow {
   const { capacity, jobCreator }: StationFlowDeps = deps;
 
   return async (message, { requestId, signal }) => {
-    const request: TicketRequest = { ticketId: message.ticket_id, requestId };
+    const run: RunRequest = { ticketId: message.ticket_id, runId: message.run_id, requestId };
     const capacityWait: WaitOptions = { signal };
-    const found: Ticket | undefined = await validate(deps, message, request, signal);
+    const valid: boolean = await validate(deps, message, run, signal);
 
-    if (!found) return;
+    if (!valid) return;
 
     await capacity.waitForCapacity(capacityWait);
 
-    const run: RunRequest = { ...request, runId: message.run_id };
+    // NOTE: again, since the run may have ended during the waits.
     const open: boolean = await isRunOpen(deps, run, signal);
 
     if (!open) return;

@@ -323,6 +323,19 @@ describe('createStationFlow', function () {
       expect(createForStation).not.toHaveBeenCalled();
     });
 
+    it('should delete the Jobs of a run that ends while it waits for the budget', async function () {
+      getBudget.mockResolvedValueOnce(NOT_ALLOWED);
+      isOpen.mockResolvedValueOnce(true).mockResolvedValue(false);
+
+      const result: Promise<void> = flow(message, ctx);
+
+      await expect(result).resolves.toBeUndefined();
+      expect(sleep).toHaveBeenCalledTimes(1);
+      expect(deleteRunning).toHaveBeenCalledExactlyOnceWith(runId);
+      expect(countRunning).not.toHaveBeenCalled();
+      expect(createForStation).not.toHaveBeenCalled();
+    });
+
     it.each([
       {
         label: 'rejects, as the production sleep does',
@@ -614,20 +627,21 @@ describe('createStationFlow', function () {
       checked = restartedFlow(sleep);
     });
 
-    it('should check the run after the capacity wait and again after the create', async function () {
+    it('should check the run before and after the capacity wait, and again after the create', async function () {
       await checked(message, ctx);
 
-      const [firstCheck, secondCheck]: number[] = getRun.mock.invocationCallOrder;
+      const [firstCheck, secondCheck, lastCheck]: number[] = getRun.mock.invocationCallOrder;
       const order: number[] = [
         waitForTicket.mock.invocationCallOrder[0],
-        countRunning.mock.invocationCallOrder[0],
         firstCheck,
-        jobs.create.mock.invocationCallOrder[0],
+        countRunning.mock.invocationCallOrder[0],
         secondCheck,
+        jobs.create.mock.invocationCallOrder[0],
+        lastCheck,
       ];
 
       expect(order).toEqual([...order].sort((a, b) => a - b));
-      expect(getRun).toHaveBeenCalledTimes(2);
+      expect(getRun).toHaveBeenCalledTimes(3);
       expect(getRun).toHaveBeenCalledWith(ticketId, runId, REQUEST_ID, controller.signal);
       expect(jobs.deleteRunning).not.toHaveBeenCalled();
       expect([...jobs.store.keys()]).toEqual([name]);
@@ -640,7 +654,7 @@ describe('createStationFlow', function () {
       });
 
       await expect(checked(message, ctx)).resolves.toBeUndefined();
-      expect(getRun).toHaveBeenCalledTimes(1);
+      expect(getRun).toHaveBeenCalledTimes(2);
       expect(jobs.create).not.toHaveBeenCalled();
       expect(logger.info).toHaveBeenCalledWith(
         { ticketId, runId, requestId: REQUEST_ID, jobs: [] },
@@ -648,8 +662,11 @@ describe('createStationFlow', function () {
       );
     });
 
-    it('should delete the new Job when the run ends between the first check and the create', async function () {
-      getRun.mockResolvedValueOnce(running).mockResolvedValueOnce(failed);
+    it('should delete the new Job when the run ends between the second check and the create', async function () {
+      getRun
+        .mockResolvedValueOnce(running)
+        .mockResolvedValueOnce(running)
+        .mockResolvedValueOnce(failed);
 
       await expect(checked(message, ctx)).resolves.toBeUndefined();
       expect(jobs.create).toHaveBeenCalledTimes(1);
@@ -663,6 +680,7 @@ describe('createStationFlow', function () {
     it.each([
       { label: 'first', answered: 0 },
       { label: 'second', answered: 1 },
+      { label: 'last', answered: 2 },
     ])(
       'should ask again when forge-api fails at the $label check, and keep one Job',
       async function ({ answered }) {
@@ -672,7 +690,7 @@ describe('createStationFlow', function () {
 
         await expect(checked(message, ctx)).resolves.toBeUndefined();
         expect(sleep).toHaveBeenCalledExactlyOnceWith(RETRY_INTERVAL_MS, controller.signal);
-        expect(getRun).toHaveBeenCalledTimes(3);
+        expect(getRun).toHaveBeenCalledTimes(4);
         expect(jobs.create).toHaveBeenCalledTimes(1);
         expect([...jobs.store.keys()]).toEqual([name]);
       },
@@ -681,7 +699,11 @@ describe('createStationFlow', function () {
     it('should reject when the delete fails, and clean up on the redelivery', async function () {
       const error: Error = new Error('Kubernetes API unavailable');
 
-      getRun.mockResolvedValueOnce(running).mockResolvedValue(failed);
+      getRun
+        .mockResolvedValueOnce(running)
+        .mockResolvedValueOnce(running)
+        .mockResolvedValue(failed);
+
       jobs.deleteRunning.mockRejectedValueOnce(error);
 
       await expect(checked(message, ctx)).rejects.toBe(error);
@@ -692,11 +714,10 @@ describe('createStationFlow', function () {
       expect(jobs.create).toHaveBeenCalledTimes(1);
     });
 
-    it('should delete the leftover Job when a restart comes before the second check', async function () {
+    it('should delete the leftover Job when a restart comes before the last check', async function () {
       const reason: Error = new Error('shutdown');
 
-      // NOTE: the shutdown lands during the create, so the Job exists and the second check never asks.
-      getRun.mockImplementationOnce(async (): Promise<Run> => running);
+      // NOTE: the shutdown lands during the create, so the Job exists and the last check never asks.
       jobs.create.mockImplementationOnce(async (job: V1Job): Promise<V1Job> => {
         jobs.store.set(name, job);
         controller.abort(reason);
@@ -716,7 +737,38 @@ describe('createStationFlow', function () {
       expect(jobs.create).toHaveBeenCalledTimes(1);
     });
 
-    it('should create nothing when the signal fires as the first check answers', async function () {
+    it.each([
+      { label: 'its run has ended', prepare: (): unknown => getRun.mockResolvedValue(failed) },
+      {
+        label: 'its ticket is gone',
+        prepare: (): unknown => waitForTicket.mockResolvedValue(undefined),
+      },
+    ])(
+      'should delete a leftover Job without waiting for the slot it holds when $label',
+      async function ({ prepare }) {
+        await checked(message, ctx);
+        expect([...jobs.store.keys()]).toEqual([name]);
+
+        prepare();
+        countRunning.mockClear();
+
+        await expect(restartedFlow(sleep)(message, ctx)).resolves.toBeUndefined();
+        expect(jobs.store.size).toBe(0);
+        expect(countRunning).not.toHaveBeenCalled();
+        expect(jobs.create).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('should reject when the delete fails for a missing ticket, so the message is retried', async function () {
+      const error: Error = new Error('Kubernetes API unavailable');
+
+      waitForTicket.mockResolvedValue(undefined);
+      jobs.deleteRunning.mockRejectedValueOnce(error);
+
+      await expect(checked(message, ctx)).rejects.toBe(error);
+    });
+
+    it('should create nothing when the signal fires as the run check answers', async function () {
       const reason: Error = new Error('rebalance');
 
       getRun.mockImplementation(async (): Promise<Run> => {
@@ -729,12 +781,15 @@ describe('createStationFlow', function () {
       expect(jobs.create).not.toHaveBeenCalled();
     });
 
-    it('should stop and keep the Job when the signal fires while the second check waits', async function () {
+    it('should stop and keep the Job when the signal fires while the last check waits', async function () {
       const reason: Error = new Error('rebalance');
       // NOTE: the production sleep, which wraps the abort reason in an AbortError.
       const waitingFlow: StationFlow = restartedFlow();
 
-      getRun.mockResolvedValueOnce(running).mockRejectedValue(NO_ANSWER);
+      getRun
+        .mockResolvedValueOnce(running)
+        .mockResolvedValueOnce(running)
+        .mockRejectedValue(NO_ANSWER);
 
       const handling: Promise<void> = waitingFlow(message, ctx);
       const stopped: Promise<void> = expect(handling).rejects.toMatchObject({

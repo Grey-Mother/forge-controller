@@ -66,9 +66,9 @@ Kubernetes is the count, so the controller keeps no state.
   the whole wait, so the consumer stays in its group even though the retry interval is longer than
   the session timeout. `signal` stops it on shutdown.
 
-The station flow (`src/runner/station.flow.ts`) runs: ticket check, budget check (when
-`RUNNER_BUDGET_CHECK_ENABLED` is on, and never for a run on a plan), capacity wait,
-[run check](#run-check), create the Job, run check again, commit. The offset is committed only after
+The station flow (`src/runner/station.flow.ts`) runs: ticket check, [run check](#run-check), budget
+check (when `RUNNER_BUDGET_CHECK_ENABLED` is on, and never for a run on a plan), capacity wait, run
+check again, create the Job, run check once more, commit. The offset is committed only after
 the Job exists (created, or already there for the same run: AlreadyExists), or once the run has ended
 and none of its Jobs run. A crash or rebalance before the commit redelivers the message; its create hits
 AlreadyExists and commits, so a run never gets a second worker. While the flow waits, the consumer
@@ -263,8 +263,8 @@ the ticket re-check is not counted under it).
 ## Run check
 
 forge can end a run (a stop, a timeout) while its request still waits here. The station flow
-therefore asks forge-api for the run twice: after the capacity wait, and again after the Job is
-created.
+therefore asks forge-api for the run three times: before the budget and capacity waits (and again
+after each budget wait), after the capacity wait, and after the Job is created.
 
 - `src/runner/run-check.ts`: `RunCheck.isOpen({ ticketId, runId, requestId }, signal)` resolves `true`
   for a run that is `requested` or `running`. Any other status, a missing run and a missing ticket
@@ -275,16 +275,18 @@ created.
   `GET /v1/tickets/{id}/runs/{run_id}`: forge-api wants a user session there and answers the
   controller `401`, which would be retried forever. A ticket without valid `runs` is a
   `ForgeApiError`, never a missing run.
-- When either check finds the run ended, the flow deletes the run's running Jobs and commits. After
-  the first check there is normally none; one is left when the controller stopped between the create
-  and the second check. If the delete fails, nothing is committed and the message is retried.
+- When a check finds the run ended, or the ticket check finds no ticket, the flow deletes the run's
+  running Jobs and commits. Before the create there is normally none; one is left when the controller
+  stopped between the create and the last check, or when that check's delete failed. The first check
+  comes before the waits because such a Job may hold the very slot the request would wait for. If the
+  delete fails, nothing is committed and the message is retried.
 
-The second check closes the gap a stop could slip through: a [stop](#command-consumer) handled just
+The last check closes the gap a stop could slip through: a [stop](#command-consumer) handled just
 before the create finds no Job to delete. It relies on forge storing the ended run before it publishes
 the stop.
 
 Metrics: `forge_runner_waiting{blocked_by="forge_api"}`, shared with the ticket check. While forge-api
-is down at the second check, the Job runs but its request stays uncommitted, and later requests in
+is down at the last check, the Job runs but its request stays uncommitted, and later requests in
 that partition wait.
 
 ## Station consumer
@@ -359,9 +361,10 @@ Consumer lag alerts must cover both groups, and that of the [command consumer](#
 - Shutdown stops the in-flight flow first, then disconnects.
 
 The flow wired at boot (`src/runner/station.flow.ts`) is described in [Concurrency](#concurrency).
-A missing or invalid ticket is committed with no Job. A found ticket waits for budget (when the
-budget check is on and the run is not on a plan), then for capacity. The [run check](#run-check) then runs before and after its Job is created, and the
-message is committed. A failed create is not committed and is retried.
+A missing or invalid ticket is committed with no Job, and any running Job of its run is deleted. A
+found ticket whose run is open waits for budget (when the budget check is on and the run is not on a
+plan), then for capacity. The [run check](#run-check) runs before these waits, and again before and
+after its Job is created, and the message is committed. A failed create is not committed and is retried.
 
 ## Command consumer
 
