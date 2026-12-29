@@ -425,3 +425,120 @@ describe('ForgeApiClient.getBudget', function () {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 });
+
+describe('ForgeApiClient.getRun', function () {
+  const REQUEST_ID: string = 'forge.station.requested-0-42';
+
+  let ticketId: string;
+  let runId: string;
+
+  // NOTE: a ticket as forge-api answers it, with the given `runs`.
+  function ticketWith(runs: unknown): object {
+    const ticket: object = {
+      id: ticketId,
+      key: 'GM-123',
+      title: 't',
+      status: 'ready',
+      repositories: [],
+      runs,
+    };
+
+    return ticket;
+  }
+
+  beforeEach(function () {
+    ticketId = randomUUID();
+    runId = randomUUID();
+  });
+
+  it.each([{ status: 'running' }, { status: 'failed' }])(
+    'should read a $status run from its ticket',
+    async function ({ status }) {
+      const other: object = { id: randomUUID(), status: 'requested' };
+
+      handler = reply(200, ticketWith([other, { id: runId, status }]));
+
+      await expect(client().getRun(ticketId, runId, REQUEST_ID)).resolves.toEqual({
+        id: runId,
+        status,
+      });
+
+      expect(requests.map(({ url }) => url)).toEqual([`/v1/tickets/${ticketId}`]);
+      expect(requests[0].headers['x-request-id']).toBe(REQUEST_ID);
+    },
+  );
+
+  it('should ignore the case of the run id', async function () {
+    const run: object = { id: runId, status: 'running' };
+
+    handler = reply(200, ticketWith([run]));
+
+    await expect(client().getRun(ticketId, runId.toUpperCase(), REQUEST_ID)).resolves.toEqual(run);
+  });
+
+  it.each([
+    { label: 'no runs', runs: (): object[] => [] },
+    { label: 'only other runs', runs: (): object[] => [{ id: randomUUID(), status: 'running' }] },
+  ])('should resolve undefined when the ticket has $label', async function ({ runs }) {
+    handler = reply(200, ticketWith(runs()));
+
+    await expect(client().getRun(ticketId, runId, REQUEST_ID)).resolves.toBeUndefined();
+  });
+
+  it('should resolve undefined when the ticket is missing', async function () {
+    handler = reply(404, { description: `Ticket '${ticketId}' does not exist` });
+
+    await expect(client().getRun(ticketId, runId, REQUEST_ID)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    { label: 'missing', runs: (): unknown => undefined },
+    { label: 'not an array', runs: (): unknown => ({}) },
+    { label: 'an array with an entry that is not a run', runs: (): unknown => [null] },
+    { label: 'without the status of the run', runs: (): unknown => [{ id: runId }] },
+    { label: 'with a status that is no string', runs: (): unknown => [{ id: runId, status: 1 }] },
+  ])('should reject with a ForgeApiError when runs is $label', async function ({ runs }) {
+    handler = reply(200, ticketWith(runs()));
+
+    const reading: Promise<unknown> = client().getRun(ticketId, runId, REQUEST_ID);
+
+    await expect(reading).rejects.toBeInstanceOf(ForgeApiError);
+    await expect(reading).rejects.toThrow('forge-api ticket has no valid runs');
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      { ticketId, runId, requestId: REQUEST_ID },
+      'forge-api ticket has no valid runs',
+    );
+  });
+
+  it.each([{ status: 401 }, { status: 503 }])(
+    'should reject with a ForgeApiError on a $status',
+    async function ({ status }) {
+      handler = reply(status, { description: 'no' });
+
+      const reading: Promise<unknown> = client().getRun(ticketId, runId, REQUEST_ID);
+
+      await expect(reading).rejects.toBeInstanceOf(ForgeApiError);
+      await expect(reading).rejects.toMatchObject({ details: { status, description: 'no' } });
+    },
+  );
+
+  it('should reject with a ForgeApiError when forge-api does not answer in time', async function () {
+    handler = (): void => undefined;
+
+    const reading: Promise<unknown> = client({ timeoutMs: 50 }).getRun(ticketId, runId, REQUEST_ID);
+
+    await expect(reading).rejects.toBeInstanceOf(ForgeApiError);
+    await expect(reading).rejects.toMatchObject({ details: { code: 'ETIMEDOUT' } });
+  });
+
+  it('should reject with the reason when the signal fires during the request', async function () {
+    const controller: AbortController = new AbortController();
+    const reason: Error = new Error('rebalance');
+
+    handler = (): void => controller.abort(reason);
+
+    await expect(client().getRun(ticketId, runId, REQUEST_ID, controller.signal)).rejects.toBe(
+      reason,
+    );
+  });
+});

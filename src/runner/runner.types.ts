@@ -2,7 +2,7 @@ import type { Client } from '../helpers/graceful-shutdown';
 import type { StationParseFailure, StationRequested } from './station.message';
 import type { MalformedReason } from './station.message';
 import type { BudgetCheck } from './budget-check';
-import type { TicketCheck } from './ticket-check';
+import type { TicketCheck, TicketRequest } from './ticket-check';
 import type { JobCreator } from './job-creator';
 import type { CapacityGate } from './capacity';
 import type { Sleep } from './sleep';
@@ -27,6 +27,10 @@ export interface JobCreatorConfig {
   activeDeadlineSeconds: number;
   // NOTE: the model for a run, since a station request names none: the template's default, read per Job.
   defaultModel: () => string;
+}
+
+export interface RunRequest extends TicketRequest {
+  runId: string;
 }
 
 export interface StationFlowDeps {

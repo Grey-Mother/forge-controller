@@ -8,6 +8,8 @@ export const Headers = {
 export const ForgeApi = {
   // NOTE: GM-035's budget route; it takes X-Request-Id only, no X-User-Id.
   BUDGET_PATH: '/v1/budget',
+  // NOTE: any other status counts as ended, so one forge adds later cannot hold a partition.
+  OPEN_RUN_STATUSES: ['requested', 'running'],
 } as const;
 
 export const Common = {

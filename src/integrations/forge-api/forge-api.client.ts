@@ -3,6 +3,7 @@ import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { ForgeApi, Headers } from '../../helpers/constants';
 import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
+import { Run } from './forge-api.types';
 
 /**
  * forge-api is greymother-api. From its OpenAPI spec (Grey-Mother/forge `src/docs/swagger.yaml`):
@@ -12,6 +13,8 @@ import { logger } from '../../helpers/logger';
  *   `Ticket '<id>' does not exist`; a malformed id is a 400 from the request validator.
  * - The route needs no auth, so no `Authorization` header is sent. It does need `X-User-Id`;
  *   the controller is no user, so it sends the wildcard `*`.
+ * - The ticket carries `runs`, every run of the ticket with its `id` and `status`; `getRun` reads a
+ *   run from there.
  * - `GET /v1/budget` (`getBudget`, GM-035) reads the month's budget. It takes `X-Request-Id` only,
  *   no `X-User-Id` and no auth; `allowed` says whether more runs may start.
  */
@@ -108,6 +111,32 @@ export class ForgeApiClient {
     logger[level]({ ...log, status, description }, 'forge-api ticket lookup failed');
 
     throw new ForgeApiError('forge-api ticket lookup failed', { status, description });
+  }
+
+  // NOTE: reads the ticket, since the run's own route needs a user session and answers us 401.
+  async getRun(
+    ticketId: string,
+    runId: string,
+    requestId: string,
+    signal?: AbortSignal,
+  ): Promise<Run | undefined> {
+    const ticket: Ticket | undefined = await this.getTicket(ticketId, requestId, signal);
+
+    if (!ticket) return undefined;
+
+    const { runs }: Ticket = ticket;
+
+    // NOTE: thrown, so a bad answer is asked again and never read as a missing run.
+    if (!isRuns(runs)) {
+      logger.error({ ticketId, runId, requestId }, 'forge-api ticket has no valid runs');
+
+      throw new ForgeApiError('forge-api ticket has no valid runs');
+    }
+
+    const id: string = runId.toLowerCase();
+    const found: Run | undefined = runs.find((run: Run): boolean => run.id.toLowerCase() === id);
+
+    return found;
   }
 
   async getBudget(requestId: string, signal?: AbortSignal): Promise<Budget> {
@@ -235,6 +264,23 @@ function isBudget(body: unknown): body is Budget {
   const budget: boolean = isObject(body) && 'allowed' in body && isBoolean(body.allowed);
 
   return budget;
+}
+
+function isRun(value: unknown): value is Run {
+  const run: boolean =
+    isObject(value) &&
+    'id' in value &&
+    'status' in value &&
+    isString(value.id) &&
+    isString(value.status);
+
+  return run;
+}
+
+function isRuns(value: unknown): value is Run[] {
+  const runs: boolean = Array.isArray(value) && value.every(isRun);
+
+  return runs;
 }
 
 function isString(value: unknown): value is string {
