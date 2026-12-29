@@ -35,11 +35,24 @@ export const StationConsumers = {
   PLAN: 'station-requested-plan',
 } as const;
 
+export const CommandConsumer = {
+  // NOTE: the end of a consumer group id, so a rename would skip the commands that wait.
+  NAME: 'station-commands',
+} as const;
+
 export const Commands = {
   STOP: 'stop',
   TYPE_MAX_LENGTH: 63,
   REASON_MAX_LENGTH: 200,
   ATTEMPT_MAX: 1000,
+  // NOTE: exported at 0 from the start, so an alert on increase() sees the first one.
+  OUTCOMES: [
+    { type: 'stop', result: 'deleted' },
+    { type: 'stop', result: 'not_found' },
+    { type: 'stop', result: 'malformed' },
+    { type: 'unknown', result: 'malformed' },
+    { type: 'unknown', result: 'unknown_type' },
+  ],
 } as const;
 
 export const WorkerJob = {

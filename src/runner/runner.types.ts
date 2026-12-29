@@ -64,6 +64,16 @@ export interface StopCommand {
 // NOTE: a metric label, so a type forge added later is only ever `unknown`.
 export type CommandType = 'stop' | 'unknown';
 
+export type CommandResult = 'deleted' | 'not_found' | 'malformed' | 'unknown_type';
+
+export type CommandLabels = { type: CommandType; result: CommandResult };
+
+export interface MessageLog {
+  topic: string;
+  partition: number;
+  offset: string;
+}
+
 export interface MalformedCommand {
   kind: 'malformed';
   type: CommandType;
