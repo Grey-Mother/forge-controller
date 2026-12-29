@@ -455,8 +455,9 @@ describe('ForgeApiClient.getRun', function () {
     'should read a $status run from its ticket',
     async function ({ status }) {
       const other: object = { id: randomUUID(), status: 'requested' };
+      const ticket: object = ticketWith([other, { id: runId, status }]);
 
-      handler = reply(200, ticketWith([other, { id: runId, status }]));
+      handler = reply(200, ticket);
 
       await expect(client().getRun(ticketId, runId, REQUEST_ID)).resolves.toEqual({
         id: runId,
@@ -470,17 +471,22 @@ describe('ForgeApiClient.getRun', function () {
 
   it('should ignore the case of the run id', async function () {
     const run: object = { id: runId, status: 'running' };
+    const ticket: object = ticketWith([run]);
+    const upperCaseId: string = runId.toUpperCase();
 
-    handler = reply(200, ticketWith([run]));
+    handler = reply(200, ticket);
 
-    await expect(client().getRun(ticketId, runId.toUpperCase(), REQUEST_ID)).resolves.toEqual(run);
+    await expect(client().getRun(ticketId, upperCaseId, REQUEST_ID)).resolves.toEqual(run);
   });
 
   it.each([
     { label: 'no runs', runs: (): object[] => [] },
     { label: 'only other runs', runs: (): object[] => [{ id: randomUUID(), status: 'running' }] },
   ])('should resolve undefined when the ticket has $label', async function ({ runs }) {
-    handler = reply(200, ticketWith(runs()));
+    const given: unknown = runs();
+    const ticket: object = ticketWith(given);
+
+    handler = reply(200, ticket);
 
     await expect(client().getRun(ticketId, runId, REQUEST_ID)).resolves.toBeUndefined();
   });
@@ -498,7 +504,10 @@ describe('ForgeApiClient.getRun', function () {
     { label: 'without the status of the run', runs: (): unknown => [{ id: runId }] },
     { label: 'with a status that is no string', runs: (): unknown => [{ id: runId, status: 1 }] },
   ])('should reject with a ForgeApiError when runs is $label', async function ({ runs }) {
-    handler = reply(200, ticketWith(runs()));
+    const given: unknown = runs();
+    const ticket: object = ticketWith(given);
+
+    handler = reply(200, ticket);
 
     const reading: Promise<unknown> = client().getRun(ticketId, runId, REQUEST_ID);
 

@@ -1,6 +1,6 @@
 import { ForgeApiClient, ForgeApiError } from '../integrations/forge-api/forge-api.client';
-import { WaitingLabels, waitingGauge } from './runner.metrics';
 import { Run } from '../integrations/forge-api/forge-api.types';
+import { WaitingLabels, waitingGauge } from './runner.metrics';
 import { TicketCheckConfig } from './ticket-check';
 import { ForgeApi } from '../helpers/constants';
 import { defaultSleep, Sleep } from './sleep';

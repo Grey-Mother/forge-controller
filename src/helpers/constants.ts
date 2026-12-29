@@ -40,6 +40,8 @@ export const StationConsumers = {
 export const CommandConsumer = {
   // NOTE: the end of a consumer group id, so a rename would skip the commands that wait.
   NAME: 'station-commands',
+  // NOTE: before the Kubernetes client (5), which an in-flight command may still be using.
+  SHUTDOWN_PRIORITY: 1,
 } as const;
 
 export const Commands = {

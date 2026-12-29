@@ -3,36 +3,45 @@ import { CommandHandler, createCommandConsumer } from '../../src/runner/command.
 import { StationRequestedHandler, StationFlow } from '../../src/runner/station.consumer';
 import { ApiException, BatchV1Api, V1Job, V1JobList } from '@kubernetes/client-node';
 import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
-import { GATEWAY_ROLE } from '../../src/runner/station.consumer';
 import { commandsCounter } from '../../src/runner/runner.metrics';
 import { labelKeys } from '../../src/integrations/k8s/k8s.labels';
+import { GATEWAY_ROLE } from '../../src/runner/station.consumer';
 import { CommandError } from '../../src/runner/command.consumer';
+import { ConsumerRunConfig, EachMessagePayload } from 'kafkajs';
 import { CapacityGate } from '../../src/runner/capacity';
-import { EachMessagePayload } from 'kafkajs';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 
 // NOTE: logger pulls in env.ts, which hard-exits when a var is missing (no .env in CI).
-const { logger, kafka } = vi.hoisted(() => {
-  const consumer = {
-    connect: vi.fn(),
-    subscribe: vi.fn(),
-    run: vi.fn(),
-    commitOffsets: vi.fn(),
-    disconnect: vi.fn(),
-    on: vi.fn(),
-    events: { CRASH: 'crash', HEARTBEAT: 'heartbeat', GROUP_JOIN: 'group_join' },
+const {
+  logger,
+  kafka,
+}: {
+  logger: Record<'info' | 'warn' | 'error' | 'debug', Mock>;
+  kafka: {
+    consumer: { events: object } & Record<
+      'connect' | 'subscribe' | 'run' | 'commitOffsets' | 'disconnect' | 'on',
+      Mock
+    >;
+    producer: Record<'connect' | 'disconnect', Mock>;
+    consumerConfig: Mock;
   };
-
-  return {
-    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    kafka: {
-      consumer,
-      producer: { connect: vi.fn(), disconnect: vi.fn() },
-      consumerConfig: vi.fn(),
+} = vi.hoisted(() => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  kafka: {
+    consumer: {
+      connect: vi.fn(),
+      subscribe: vi.fn(),
+      run: vi.fn(),
+      commitOffsets: vi.fn(),
+      disconnect: vi.fn(),
+      on: vi.fn(),
+      events: { CRASH: 'crash', HEARTBEAT: 'heartbeat', GROUP_JOIN: 'group_join' },
     },
-  };
-});
+    producer: { connect: vi.fn(), disconnect: vi.fn() },
+    consumerConfig: vi.fn(),
+  },
+}));
 
 vi.mock('../../src/helpers/logger', () => ({ logger }));
 vi.mock('../../src/helpers/utils', () => ({ exit: vi.fn() }));
@@ -77,6 +86,7 @@ describe('Station commands', function () {
   type Selected = { labelSelector?: string };
 
   let command: StopCommand;
+  let stop: EachMessagePayload;
   let fields: object;
   let cluster: Map<string, V1Job>;
   let list: Mock<(request: Selected) => Promise<V1JobList>>;
@@ -124,7 +134,7 @@ describe('Station commands', function () {
   }
 
   async function counts(): Promise<Record<string, number>> {
-    const { values } = await commandsCounter.get();
+    const { values }: Awaited<ReturnType<typeof commandsCounter.get>> = await commandsCounter.get();
     const byPair: Record<string, number> = Object.fromEntries(
       values.map(({ labels, value }) => [`${labels.type}/${labels.result}`, value]),
     );
@@ -154,6 +164,7 @@ describe('Station commands', function () {
       reason: 'stopped',
     };
 
+    stop = payload({ type: 'stop', ...command });
     fields = {
       ...LOG,
       runId: command.run_id,
@@ -194,7 +205,8 @@ describe('Station commands', function () {
 
   describe('CommandHandler', function () {
     it('should export every valid pair of labels from the start', async function () {
-      const pairs: string[] = Object.keys(await counts());
+      const exported: Record<string, number> = await counts();
+      const pairs: string[] = Object.keys(exported);
 
       expect(pairs.sort()).toEqual([
         'stop/deleted',
@@ -216,7 +228,7 @@ describe('Station commands', function () {
         }),
       );
 
-      const handling: Promise<void> = handler.handle(payload({ type: 'stop', ...command }));
+      const handling: Promise<void> = handler.handle(stop);
 
       await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
       expect(commit).not.toHaveBeenCalled();
@@ -237,7 +249,7 @@ describe('Station commands', function () {
 
       addJob('worker-1', runLabels());
       addJob('worker-2', runLabels());
-      await handler.handle(payload({ type: 'stop', ...command }));
+      await handler.handle(stop);
 
       expect(cluster.size).toBe(0);
       await expectCounted(before, 'stop/deleted');
@@ -253,7 +265,7 @@ describe('Station commands', function () {
       const before: Record<string, number> = await counts();
 
       add();
-      await handler.handle(payload({ type: 'stop', ...command }));
+      await handler.handle(stop);
 
       expect(remove).not.toHaveBeenCalled();
       expect(commit).toHaveBeenCalledExactlyOnceWith(TOPIC, PARTITION, OFFSET);
@@ -273,7 +285,7 @@ describe('Station commands', function () {
 
       addJob('other', labels);
       addJob('worker', runLabels());
-      await handler.handle(payload({ type: 'stop', ...command }));
+      await handler.handle(stop);
 
       expect([...cluster.keys()]).toEqual(['other']);
     });
@@ -282,7 +294,7 @@ describe('Station commands', function () {
       const otherRun: string = randomUUID();
 
       addJob('other', { ...runLabels(), [Labels.RUN_ID]: otherRun });
-      await handler.handle(payload({ type: 'stop', ...command }));
+      await handler.handle(stop);
 
       expect([...cluster.keys()]).toEqual(['other']);
     });
@@ -302,8 +314,9 @@ describe('Station commands', function () {
       },
     ])('should log, count and commit $label', async function ({ value, type, detail }) {
       const before: Record<string, number> = await counts();
+      const malformed: EachMessagePayload = payload(value);
 
-      await handler.handle(payload(value));
+      await handler.handle(malformed);
 
       expect(list).not.toHaveBeenCalled();
       expect(commit).toHaveBeenCalledExactlyOnceWith(TOPIC, PARTITION, OFFSET);
@@ -317,8 +330,9 @@ describe('Station commands', function () {
 
     it('should log, count and commit an unknown type', async function () {
       const before: Record<string, number> = await counts();
+      const unknown: EachMessagePayload = payload({ ...command, type: 'pause' });
 
-      await handler.handle(payload({ ...command, type: 'pause' }));
+      await handler.handle(unknown);
 
       expect(list).not.toHaveBeenCalled();
       expect(commit).toHaveBeenCalledExactlyOnceWith(TOPIC, PARTITION, OFFSET);
@@ -348,13 +362,13 @@ describe('Station commands', function () {
         fail: (error: Error): unknown => list.mockRejectedValue(error),
       },
     ])('should reject, commit nothing and count nothing when $label', async function (given) {
-      const { error, fail } = given;
+      const { error, fail }: { error: Error; fail: (error: Error) => unknown } = given;
       const before: Record<string, number> = await counts();
 
       addJob('worker', runLabels());
       fail(error);
 
-      const handling: Promise<void> = handler.handle(payload({ type: 'stop', ...command }));
+      const handling: Promise<void> = handler.handle(stop);
 
       await expect(handling).rejects.toBeInstanceOf(CommandError);
       await expect(handling).rejects.toMatchObject({
@@ -377,7 +391,7 @@ describe('Station commands', function () {
       vi.useFakeTimers();
       list.mockReturnValue(never);
 
-      const handling: Promise<void> = handler.handle(payload({ type: 'stop', ...command }));
+      const handling: Promise<void> = handler.handle(stop);
       const rejected: Promise<void> = expect(handling).rejects.toMatchObject({
         name: 'CommandError',
         message: `Command failed: No answer within ${TIMEOUT_MS}ms`,
@@ -394,11 +408,11 @@ describe('Station commands', function () {
       addJob('worker', runLabels());
       commit.mockRejectedValueOnce(error);
 
-      await expect(handler.handle(payload({ type: 'stop', ...command }))).rejects.toBe(error);
+      await expect(handler.handle(stop)).rejects.toBe(error);
 
       const before: Record<string, number> = await counts();
 
-      await handler.handle(payload({ type: 'stop', ...command }));
+      await handler.handle(stop);
 
       expect(remove).toHaveBeenCalledTimes(1);
       expect(commit).toHaveBeenCalledTimes(2);
@@ -437,11 +451,12 @@ describe('Station commands', function () {
 
       addJob('worker', runLabels());
 
-      const waiting: Promise<void> = station.handle(payload(request));
+      const requested: EachMessagePayload = payload(request);
+      const waiting: Promise<void> = station.handle(requested);
       const stopped: Promise<void> = expect(waiting).rejects.toThrow('consumer is shutting down');
 
       await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
-      await handler.handle(payload({ type: 'stop', ...command }));
+      await handler.handle(stop);
 
       expect(cluster.size).toBe(0);
       expect(commit).toHaveBeenCalledExactlyOnceWith(TOPIC, PARTITION, OFFSET);
@@ -456,9 +471,10 @@ describe('Station commands', function () {
 
     // NOTE: hands a message to the callback the consumer gave kafkajs.
     async function deliver(value: unknown): Promise<void> {
-      const [[{ eachMessage }]] = kafka.consumer.run.mock.calls;
+      const config: ConsumerRunConfig = kafka.consumer.run.mock.calls[0][0];
+      const delivered: EachMessagePayload = payload(value);
 
-      await eachMessage(payload(value));
+      await config.eachMessage!(delivered);
     }
 
     beforeEach(function () {

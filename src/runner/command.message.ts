@@ -1,15 +1,16 @@
 import { CommandParseResult, CommandType, MalformedCommand, StopCommand } from './runner.types';
 import { key, parseJson, schemaDetail, uuid } from './station.message';
-import { Commands } from '../helpers/constants';
+import { StationParseFailure } from './station.message';
 import { JsonParseResult } from './runner.types';
+import { Commands } from '../helpers/constants';
 import { z } from 'zod';
 
-const commandSchema = z.object({
+const commandSchema: z.ZodType<{ type: string }> = z.object({
   type: z.string().min(1).max(Commands.TYPE_MAX_LENGTH),
 });
 
 // NOTE: only run_id can fail a stop: the other fields are for logs, so a bad one is left out.
-const stopSchema = z.object({
+const stopSchema: z.ZodType<StopCommand> = z.object({
   run_id: uuid.toLowerCase(),
   ticket_id: uuid.optional().catch(undefined),
   ticket_key: key.optional().catch(undefined),
@@ -48,7 +49,7 @@ export function parseCommand(value: Buffer | null): CommandParseResult {
   const parsed: JsonParseResult = parseJson(value);
 
   if (!parsed.success) {
-    const { reason, detail } = parsed;
+    const { reason, detail }: StationParseFailure = parsed;
 
     return { kind: 'malformed', type: 'unknown', reason, detail };
   }

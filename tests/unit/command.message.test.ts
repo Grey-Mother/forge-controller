@@ -146,4 +146,18 @@ describe('parseCommand', function () {
 
     expect(result).toEqual({ kind: 'stop', data: { ...command, [field]: undefined } });
   });
+
+  it('should keep the longest valid type of an unknown command', function () {
+    const type: string = 'a'.repeat(63);
+    const result: CommandParseResult = parse({ type });
+
+    expect(result).toEqual({ kind: 'unknown_type', type });
+  });
+
+  it('should keep the longest valid reason of a stop', function () {
+    const reason: string = 'a'.repeat(200);
+    const result: CommandParseResult = parse({ reason });
+
+    expect(result).toEqual({ kind: 'stop', data: { ...command, reason } });
+  });
 });

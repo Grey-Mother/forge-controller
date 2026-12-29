@@ -1,10 +1,10 @@
-import type { Client } from '../helpers/graceful-shutdown';
 import type { StationParseFailure, StationRequested } from './station.message';
+import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
+import type { TicketCheck, TicketRequest } from './ticket-check';
+import type { Client } from '../helpers/graceful-shutdown';
 import type { MalformedReason } from './station.message';
 import type { BudgetCheck } from './budget-check';
-import type { TicketCheck, TicketRequest } from './ticket-check';
 import type { JobCreator } from './job-creator';
-import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import type { CapacityGate } from './capacity';
 import type { RunCheck } from './run-check';
 import type { Sleep } from './sleep';
@@ -29,6 +29,11 @@ export interface JobCreatorConfig {
   activeDeadlineSeconds: number;
   // NOTE: the model for a run, since a station request names none: the template's default, read per Job.
   defaultModel: () => string;
+}
+
+export interface CommandConsumerOptions {
+  topic: string;
+  jobs: Pick<JobsRepository, 'deleteRunning'>;
 }
 
 export interface RunRequest extends TicketRequest {

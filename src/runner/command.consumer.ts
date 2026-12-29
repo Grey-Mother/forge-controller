@@ -1,5 +1,6 @@
-import { CommandLabels, CommandParseResult, MessageLog, StopCommand } from './runner.types';
+import { CommandConsumerOptions, CommandParseResult, MalformedCommand } from './runner.types';
 import { EachMessageConsumer } from '../integrations/kafka/kafka.consumer';
+import { CommandLabels, MessageLog, StopCommand } from './runner.types';
 import { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import { CommandConsumer } from '../helpers/constants';
 import { commandsCounter } from './runner.metrics';
@@ -56,7 +57,7 @@ export class CommandHandler {
 
         return { type: 'unknown', result: 'unknown_type' };
       case 'malformed': {
-        const { type, reason, detail } = command;
+        const { type, reason, detail }: MalformedCommand = command;
 
         logger.error({ ...log, type, reason, detail }, 'Malformed station command; dropping it');
 
@@ -98,25 +99,23 @@ export class CommandHandler {
   }
 }
 
-interface CommandConsumerOptions {
-  topic: string;
-  jobs: Pick<JobsRepository, 'deleteRunning'>;
-}
-
 export function createCommandConsumer({ topic, jobs }: CommandConsumerOptions): StationConsumer {
-  const handler: CommandHandler = new CommandHandler(jobs, (t, p, o) => consumer.commit(t, p, o));
+  const handler: CommandHandler = new CommandHandler(
+    jobs,
+    (t: string, p: number, o: string): Promise<void> => consumer.commit(t, p, o),
+  );
+
   const consumer: EachMessageConsumer = new EachMessageConsumer({
     name: CommandConsumer.NAME,
     topics: [topic],
     autoCommit: false,
-    processor: (payload: EachMessagePayload) => handler.handle(payload),
+    processor: (payload: EachMessagePayload): Promise<void> => handler.handle(payload),
   });
 
   const client: StationConsumer = {
-    // NOTE: before the Kubernetes client (5), which an in-flight command may still be using.
-    shutdownPriority: 1,
-    run: () => consumer.run(),
-    close: () => consumer.shutdown(),
+    shutdownPriority: CommandConsumer.SHUTDOWN_PRIORITY,
+    run: (): Promise<void> => consumer.run(),
+    close: (): Promise<void> => consumer.shutdown(),
   };
 
   return client;

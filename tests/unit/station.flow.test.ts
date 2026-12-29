@@ -2,23 +2,23 @@ import { ForgeApiError } from '../../src/integrations/forge-api/forge-api.client
 import { FlowContext, StationFlow } from '../../src/runner/station.consumer';
 import { Ticket } from '../../src/integrations/forge-api/forge-api.client';
 import { Budget } from '../../src/integrations/forge-api/forge-api.types';
+import { Run } from '../../src/integrations/forge-api/forge-api.types';
 import { StationRequested } from '../../src/runner/station.message';
 import { StationJobRequest } from '../../src/runner/runner.types';
 import { createStationFlow } from '../../src/runner/station.flow';
 import { JobCreatorConfig } from '../../src/runner/runner.types';
 import { StationJobResult } from '../../src/runner/runner.types';
 import { MemoryJobs, memoryJobs } from '../utils/memory-jobs';
-import { Run } from '../../src/integrations/forge-api/forge-api.types';
-import { RunRequest } from '../../src/runner/runner.types';
 import { BudgetCheck } from '../../src/runner/budget-check';
+import { RunRequest } from '../../src/runner/runner.types';
 import { JobCreator } from '../../src/runner/job-creator';
 import { ConflictError } from '../../src/helpers/errors';
 import { CapacityGate } from '../../src/runner/capacity';
-import { jobName } from '../../src/runner/job-name';
 import { RunCheck } from '../../src/runner/run-check';
+import { jobName } from '../../src/runner/job-name';
+import { V1Job } from '@kubernetes/client-node';
 import { Sleep } from '../../src/runner/sleep';
 import { waiting } from '../utils/metrics';
-import { V1Job } from '@kubernetes/client-node';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 
@@ -617,9 +617,14 @@ describe('createStationFlow', function () {
     it('should check the run after the capacity wait and again after the create', async function () {
       await checked(message, ctx);
 
-      const order: number[] = [waitForTicket, countRunning, getRun, jobs.create, getRun].map(
-        (mock, index): number => mock.mock.invocationCallOrder[index === 4 ? 1 : 0],
-      );
+      const [firstCheck, secondCheck]: number[] = getRun.mock.invocationCallOrder;
+      const order: number[] = [
+        waitForTicket.mock.invocationCallOrder[0],
+        countRunning.mock.invocationCallOrder[0],
+        firstCheck,
+        jobs.create.mock.invocationCallOrder[0],
+        secondCheck,
+      ];
 
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(getRun).toHaveBeenCalledTimes(2);

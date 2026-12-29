@@ -63,6 +63,7 @@ vi.mock('http', () => ({ default: { createServer: () => server } }));
 describe('When booting the server', function () {
   type StationModule = typeof import('../../src/runner/station.consumer');
   type JobsModule = typeof import('../../src/integrations/k8s/k8s.jobs');
+  type RunCheckModule = typeof import('../../src/runner/run-check');
 
   const LISTENING_LOG: string = 'Server listening on port: 4500';
 
@@ -108,7 +109,7 @@ describe('When booting the server', function () {
   it('should create both station consumers over one flow', async function () {
     await boot(3);
 
-    const { GATEWAY_ROLE, PLAN_ROLE } = await vi.importActual<StationModule>(
+    const { GATEWAY_ROLE, PLAN_ROLE }: StationModule = await vi.importActual(
       '../../src/runner/station.consumer',
     );
 
@@ -129,10 +130,26 @@ describe('When booting the server', function () {
     ]);
   });
 
+  it('should give the flow a run check and the Jobs repository', async function () {
+    await boot(3);
+
+    const { RunCheck }: RunCheckModule = await vi.importActual('../../src/runner/run-check');
+    const { JobsRepository }: JobsModule = await vi.importActual(
+      '../../src/integrations/k8s/k8s.jobs',
+    );
+
+    expect(create.flow).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        runCheck: expect.any(RunCheck),
+        jobs: expect.any(JobsRepository),
+      }),
+    );
+  });
+
   it('should give the command consumer its topic and the Jobs repository', async function () {
     await boot(3);
 
-    const { JobsRepository } = await vi.importActual<JobsModule>(
+    const { JobsRepository }: JobsModule = await vi.importActual(
       '../../src/integrations/k8s/k8s.jobs',
     );
 
