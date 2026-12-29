@@ -240,10 +240,10 @@ function parseFilledTemplate(path: string, text: string): V1Job {
   }
 }
 
-// The parser counts lines from 0.
+// NOTE: the parser counts lines from 0.
 function errorLine(err: unknown): string {
-  const { mark } = Object(err);
-  const line: string = typeof mark?.line === 'number' ? ` (line ${mark.line + 1})` : '';
+  const { mark }: { mark?: { line: number } } = Object(err);
+  const line: string = mark ? ` (line ${mark.line + 1})` : '';
 
   return line;
 }
@@ -255,9 +255,8 @@ function errorLine(err: unknown): string {
  * to the next run once kubelet refreshes the mount (about a minute; not with a subPath mount).
  * Startup also reads it once, so a bad template at deploy time stops the process.
  *
- * The template is parsed as it is, placeholders included, and with `values` once more with them
- * filled in. Without them that is enough to check that it is a Job and that it has no placeholder
- * this code cannot fill.
+ * Without `values` the template is read as it is, placeholders included: enough to check that it
+ * is a Job and that it has no placeholder this code cannot fill.
  */
 export function loadJobTemplate(path: string, values?: TemplateValues): V1Job {
   let text: string;
@@ -268,14 +267,16 @@ export function loadJobTemplate(path: string, values?: TemplateValues): V1Job {
     throw new Error(`Cannot read the worker Job template at '${path}'`, { cause: err });
   }
 
-  // Startup reads the template without values: an unknown placeholder stops the process then,
-  // instead of failing every run later.
+  // NOTE: at startup, so an unknown placeholder stops the process instead of failing every run.
   if (!values) placeholdersIn(text);
 
   // NOTE: parsed unfilled first, so a syntax error quotes placeholders and never a run's codes.
   let template: V1Job = parseTemplate(path, text);
 
-  if (values) template = parseFilledTemplate(path, fillJobTemplate(text, values));
+  if (values) {
+    const filled: string = fillJobTemplate(text, values);
+    template = parseFilledTemplate(path, filled);
+  }
 
   if (template?.apiVersion !== 'batch/v1' || template.kind !== 'Job')
     throw new Error(`The worker Job template at '${path}' must be a batch/v1 Job`);

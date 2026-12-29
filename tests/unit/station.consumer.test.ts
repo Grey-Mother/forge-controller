@@ -8,12 +8,12 @@ import { JobCreatorConfig } from '../../src/runner/runner.types';
 import { KafkaJSError, type EachMessagePayload } from 'kafkajs';
 import * as Consumer from '../../src/runner/station.consumer';
 import { MemoryJobs, memoryJobs } from '../utils/memory-jobs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { BudgetCheck } from '../../src/runner/budget-check';
 import { BatchV1Api, V1Job } from '@kubernetes/client-node';
 import { JobCreator } from '../../src/runner/job-creator';
 import { CapacityGate } from '../../src/runner/capacity';
 import { register } from 'prom-client';
-import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 import { inspect } from 'util';
@@ -1078,24 +1078,30 @@ describe('The two consumer groups over one real flow', function () {
   it.each([{ placeholder: '__RUN_CODE__' }, { placeholder: '__MCP_CODE__' }])(
     'should not log any part of a code when the YAML breaks next to $placeholder',
     async function ({ placeholder }) {
-      const path: string = join(mkdtempSync(join(tmpdir(), 'job-template-')), 'job.yaml');
-      const line: string = `value: "${placeholder}"`;
+      const prefix: string = join(tmpdir(), 'job-template-');
+      const directory: string = mkdtempSync(prefix);
+      const path: string = join(directory, 'job.yaml');
       const template: string = readFileSync(AGENT_TEMPLATE, 'utf8');
-
-      writeFileSync(path, template.replace(line, `value: *${placeholder}`));
+      const broken: string = template.replace(`value: "${placeholder}"`, `value: *${placeholder}`);
+      writeFileSync(path, broken);
 
       const createNamespacedJob: CreateJob = vi.fn(async ({ body }) => body);
       const repository: JobsRepository = buildRepository(createNamespacedJob, () => path);
+      const flow: Consumer.StationFlow = flowOver(repository);
       const handler: Consumer.StationRequestedHandler = handlerFor(
         Consumer.PLAN_ROLE,
         planCommit,
-        flowOver(repository),
+        flow,
       );
-      const run: EachMessagePayload = payload({ ...valid, run_code: RUN_CODE, mcp_code: MCP_CODE });
 
+      const run: EachMessagePayload = payload({ ...valid, run_code: RUN_CODE, mcp_code: MCP_CODE });
       const err: unknown = await handler.handle(run).catch((reason: unknown) => reason);
       const logged: string = inspect([logger.error.mock.calls, err], { depth: null });
+      rmSync(directory, { recursive: true });
 
+      expect(err).toMatchObject({
+        message: `Flow failed: Cannot read the worker Job template at '${path}'`,
+      });
       expect(logged).toContain(`unidentified alias "${placeholder}"`);
       expect(logged).toMatch(/\(\d+:\d+\)/);
       expect(logged).not.toMatch(/(ab12){2}|(cd34){2}/);
