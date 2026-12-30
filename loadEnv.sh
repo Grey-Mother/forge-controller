@@ -213,7 +213,7 @@ setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep b
 setv RUNNER_JOB_ACTIVE_DEADLINE_SECONDS=3600 # activeDeadlineSeconds on worker Jobs: a pod that never starts fails after this instead of holding a worker slot
 setv RUNNER_STATION_CONSUMER_ENABLED=false # Consume station.requested: check the ticket, check the budget, wait for capacity, create the worker Job, commit
 setv RUNNER_BUDGET_CHECK_ENABLED=false # After the ticket check, ask forge-api's GET /v1/budget and wait while it is not allowed; keep false until forge-api serves it (GM-035)
-setv FORGE_API_URL=http://greymother-api # forge-api (greymother-api) base URL; the ticket check calls GET /v1/tickets/{id}, the budget check GET /v1/budget
+setv FORGE_API_URL=http://greymother-api # The forge API's base URL; the ticket check calls GET /v1/tickets/{id}, the budget check GET /v1/budget
 setv FORGE_API_TIMEOUT_MS=5000 # forge-api request timeout; a timeout counts as no answer and is retried
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
 
@@ -235,7 +235,7 @@ case "$ENV" in
     setv K8S_IN_CLUSTER=false # Uses KUBECONFIG below
     setv KUBECONFIG=./local/kind.kubeconfig # The kind cluster from ./scripts/kind.sh, whatever kubectl's current context is
     setv K8S_JOB_TEMPLATE_PATH=./local/worker-job-template.yaml # Local-only template; no ConfigMap mount locally
-    setv FORGE_API_URL="http://$HOST_IP:4600" # A greymother-api running locally
+    setv FORGE_API_URL="http://$HOST_IP:4600" # A forge API running locally
     setv ENABLE_DEBUG_ROUTES=true
     ;;
 

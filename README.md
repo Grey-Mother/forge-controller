@@ -83,7 +83,7 @@ Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.
 ### Worker Job template
 
 Every worker Job starts from a Job manifest (a `batch/v1` Job): containers, resources,
-nodeSelector, tolerations, volumes and so on go there. In Grey-Mother it is the template the
+nodeSelector, tolerations, volumes and so on go there. In Forge it is the template the
 [agent](https://github.com/Grey-Mother/agent) chart publishes, and its
 [docs/job-template.md](https://github.com/Grey-Mother/agent/blob/main/docs/job-template.md) is the
 contract. The template describes the whole pod and leaves seven text placeholders for the run. The
@@ -209,7 +209,7 @@ and the Job counts as running until its `activeDeadlineSeconds` fails it.
 
 ## Ticket check
 
-Validation step 2 from the design asks forge-api (greymother-api) whether the ticket a
+Validation step 2 from the design asks the forge API whether the ticket a
 `station.requested` message names exists.
 
 - `src/integrations/forge-api/forge-api.client.ts`: `getTicket(id, requestId, signal?)` calls
@@ -369,7 +369,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `RUNNER_BUDGET_CHECK_ENABLED`        | bool   | `false`                            | Ask forge-api's budget after the ticket check; see [Budget check](#budget-check).         |
 | `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: the sleep while full, out of budget or no answer.    |
 | `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS` | int    | `3600`                             | `activeDeadlineSeconds` on worker Jobs (at least 1); a pod that never starts fails then.  |
-| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | forge-api (greymother-api) base URL; in the cluster, the chart's required `forgeApi.url`. |
+| `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | The forge API's base URL; in the cluster, the chart's required `forgeApi.url`.            |
 | `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                |
 
 Notes:

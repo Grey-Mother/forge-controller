@@ -5,10 +5,10 @@
 #     without it.
 #   - The ConfigMap with the Job template, in the release's namespace (see jobs.templateConfigMap).
 #     The controller pod cannot start without it.
-#   - forge-api (greymother-api), reachable from the release's namespace. Set forgeApi.url; the
+#   - The forge API, reachable from the release's namespace. Set forgeApi.url; the
 #     chart refuses to install without it.
 
-# Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
+# Settings shared by every Forge component. The grey-mother umbrella chart sets them once
 # for all its charts. A chart's own value wins when both are set.
 global:
   kafka:
@@ -43,7 +43,7 @@ kafka:
   # The topic the controller consumes; one message asks for one worker Job.
   stationRequestedTopic: forge.station.requested
 
-# forge-api (greymother-api), asked whether a request's ticket exists, and with
+# The forge API, asked whether a request's ticket exists, and with
 # runner.budgetCheckEnabled whether the budget allows it, before its Job is created.
 forgeApi:
   # Required: the forge-api Service as seen from the release's namespace, e.g.
@@ -73,7 +73,7 @@ runner:
 # The Jobs the controller creates. They run in the release's namespace.
 jobs:
   # ConfigMap, in the release's namespace, with the Job template every Job starts from. The
-  # default is the one the Grey-Mother agent chart publishes. The controller reads it again for
+  # default is the one the agent chart of Forge publishes. The controller reads it again for
   # every Job, so a change to the ConfigMap needs no restart.
   templateConfigMap: agent-job-template
   # The key of that ConfigMap that holds the template, a batch/v1 Job manifest.
