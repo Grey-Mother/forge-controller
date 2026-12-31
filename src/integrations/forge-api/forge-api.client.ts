@@ -1,5 +1,7 @@
+import { ControllerRuns, FailedRunReport, RunReportBody } from './forge-api.types';
 import { Budget, FailureLevel, Lookup, NoAnswer } from './forge-api.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
+import { AxiosRequestConfig } from 'axios';
 import { ForgeApi, Headers } from '../../helpers/constants';
 import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
@@ -17,6 +19,10 @@ import { Run } from './forge-api.types';
  *   run from there.
  * - `GET /v1/budget` (`getBudget`, GM-035) reads the month's budget. It takes `X-Request-Id` only,
  *   no `X-User-Id` and no auth; `allowed` says whether more runs may start.
+ * - `GET /v1/controller/runs` (polling) lists the runs that wait and which of `running` have ended.
+ *   It takes the controller's token as a bearer token.
+ * - `PATCH /v1/tickets/{id}/runs/{run_id}` (`reportRun`) takes `X-Request-Id` only. A report on a
+ *   run that already ended answers 200 and changes nothing.
  */
 
 /** forge-api's `Ticket`: the fields the controller reads. The body carries more; they are kept. */
@@ -180,20 +186,80 @@ export class ForgeApiClient {
     throw new ForgeApiError('forge-api budget lookup failed', { status, description });
   }
 
-  // NOTE: no answer (timeout, connection refused, DNS) is logged and thrown as a ForgeApiError.
+  // NOTE: the token and the body are secrets, so neither is ever logged or put in an error.
+  async getControllerRuns(
+    runIds: string[],
+    token: string,
+    requestId: string,
+    signal?: AbortSignal,
+  ): Promise<ControllerRuns> {
+    const log: object = { requestId };
+    const query: string = runIds.length ? `?running=${runIds.join(',')}` : '';
+    const path: string = `${ForgeApi.CONTROLLER_RUNS_PATH}${query}`;
+    const headers: Record<string, string> = {
+      [Headers.X_REQUEST_ID]: requestId,
+      [Headers.AUTHORIZATION]: `Bearer ${token}`,
+    };
+
+    const response: AxiosResponse = await this.send(path, headers, 'controller runs', log, signal);
+    const { status, data }: AxiosResponse<unknown> = response;
+
+    if (isSuccess(status) && isControllerRuns(data)) {
+      const runs: ControllerRuns = { requested: data.requested, ended: data.ended };
+
+      return runs;
+    }
+
+    const description: string | undefined = errorDescription(data);
+    const level: FailureLevel = failureLevel(status);
+
+    logger[level]({ ...log, status, description }, 'forge-api controller runs lookup failed');
+
+    throw new ForgeApiError('forge-api controller runs lookup failed', { status, description });
+  }
+
+  // NOTE: any 2xx is success, since forge-api answers 200 when the run had already ended.
+  async reportRunFailed(
+    { ticketId, runId, reason }: FailedRunReport,
+    requestId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const log: object = { ticketId, runId, requestId };
+    const path: string = `/v1/tickets/${ticketId}/runs/${runId}`;
+    const headers: Record<string, string> = { [Headers.X_REQUEST_ID]: requestId };
+    const body: RunReportBody = { status: 'failed', error: reason };
+    const response: AxiosResponse = await this.send(path, headers, 'run report', log, signal, body);
+    const { status, data }: AxiosResponse<unknown> = response;
+
+    if (isSuccess(status)) return;
+
+    const description: string | undefined = errorDescription(data);
+    const level: FailureLevel = failureLevel(status);
+
+    logger[level]({ ...log, status, description }, 'forge-api run report failed');
+
+    throw new ForgeApiError('forge-api run report failed', { status, description });
+  }
+
+  // NOTE: a GET, or a PATCH when there is a body. No answer (timeout, connection refused, DNS) is
+  // logged and thrown as a ForgeApiError.
   private async send(
     path: string,
     headers: Record<string, string>,
     lookup: Lookup,
     log: object,
     signal?: AbortSignal,
+    body?: RunReportBody,
   ): Promise<AxiosResponse> {
     // NOTE: a hard deadline for the whole request; axios's own timeout only watches the socket.
     const deadline: AbortSignal = AbortSignal.timeout(this.config.timeoutMs);
     const linked: AbortSignal = signal ? AbortSignal.any([deadline, signal]) : deadline;
+    const config: AxiosRequestConfig = { headers, signal: linked };
 
     try {
-      const response: AxiosResponse = await this.http.get(path, { headers, signal: linked });
+      const response: AxiosResponse = body
+        ? await this.http.patch(path, body, config)
+        : await this.http.get(path, config);
 
       return response;
     } catch (err) {
@@ -278,6 +344,18 @@ function isBudget(body: unknown): body is Budget {
   const budget: boolean = isObject(body) && 'allowed' in body && isBoolean(body.allowed);
 
   return budget;
+}
+
+function isControllerRuns(body: unknown): body is ControllerRuns {
+  const runs: boolean =
+    isObject(body) &&
+    'requested' in body &&
+    'ended' in body &&
+    Array.isArray(body.requested) &&
+    Array.isArray(body.ended) &&
+    body.ended.every(isString);
+
+  return runs;
 }
 
 function isRun(value: unknown): value is Run {
