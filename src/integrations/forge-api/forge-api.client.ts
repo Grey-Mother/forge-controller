@@ -5,7 +5,7 @@ import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
 
 /**
- * forge-api is greymother-api. From its OpenAPI spec (Grey-Mother/forge `src/docs/swagger.yaml`):
+ * The client of the forge API. From its OpenAPI spec (Grey-Mother/forge `src/docs/swagger.yaml`):
  * - `GET /v1/tickets/{id}` (`getTicketById`) reads one ticket by its UUID. `X-Request-Id` is
  *   required.
  * - Errors are `{ description }`. A missing ticket is a 404 with the description
