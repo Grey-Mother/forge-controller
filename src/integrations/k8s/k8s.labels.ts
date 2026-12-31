@@ -12,6 +12,7 @@ export function labelKeys(prefix: string) {
     MANAGED_BY: `${prefix}/managed-by`,
     RUN_ID: `${prefix}/run-id`,
     TICKET: `${prefix}/ticket`,
+    TICKET_ID: `${prefix}/ticket-id`,
     STATION: `${prefix}/station`,
     REPO: `${prefix}/repo`,
     TIER: `${prefix}/tier`,

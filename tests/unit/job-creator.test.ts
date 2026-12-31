@@ -113,7 +113,7 @@ describe('JobCreator', function () {
         runCode: '',
         mcpCode: '',
       },
-      labels: { 'forge/run-id': runId },
+      labels: { 'forge/run-id': runId, 'forge/ticket-id': ticketId },
       ttlSecondsAfterFinished: TTL_SECONDS,
       activeDeadlineSeconds: DEADLINE_SECONDS,
     });
@@ -173,6 +173,31 @@ describe('JobCreator', function () {
 
     await expect(result).rejects.toBeInstanceOf(BadRequestError);
     expect(jobs.buildWorkerJob).not.toHaveBeenCalled();
+  });
+
+  it('should label the Job with the ticket id in lower case', async function () {
+    const upperTicketId: string = ticketId.toUpperCase();
+    const name: string = jobName(request);
+    const result: StationJobResult = await creator.createForStation({
+      ...message,
+      ticket_id: upperTicketId,
+    });
+
+    expect(result).toEqual({ name, created: true });
+    expect(jobs.buildWorkerJob.mock.calls[0][0]).toMatchObject({
+      labels: { 'forge/run-id': runId, 'forge/ticket-id': ticketId },
+    });
+  });
+
+  it('should reject a ticket id that is not a UUID, and create nothing', async function () {
+    const result: Promise<StationJobResult> = creator.createForStation({
+      ...message,
+      ticket_id: 'GM-42',
+    });
+
+    await expect(result).rejects.toThrow(new BadRequestError("Ticket id 'GM-42' is not a UUID"));
+    expect(jobs.buildWorkerJob).not.toHaveBeenCalled();
+    expect(jobs.create).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -288,6 +313,7 @@ describe('JobCreator', function () {
       expect(body.spec?.activeDeadlineSeconds).toBe(DEADLINE_SECONDS);
       expect(body.metadata?.labels).toMatchObject({
         'forge/run-id': runId,
+        'forge/ticket-id': ticketId,
         'forge/managed-by': 'runner-controller',
         'run-id': runId,
         'agent-type': 'code',

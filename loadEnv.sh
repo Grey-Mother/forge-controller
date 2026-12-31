@@ -212,6 +212,7 @@ setv K8S_REQUEST_TIMEOUT_MS=10000 # Kubernetes API timeout for creating, reading
 setv RUNNER_MAX_WORKERS=10 # runner.concurrency.max_workers: a Job is created only while fewer worker Jobs run
 setv RUNNER_RETRY_INTERVAL_MS=15000 # runner.concurrency.retry_interval: sleep between capacity checks when full, between ticket checks when forge-api does not answer, and before the next ticket check when the budget check does not allow
 setv RUNNER_JOB_ACTIVE_DEADLINE_SECONDS=3600 # activeDeadlineSeconds on worker Jobs: a pod that never starts fails after this instead of holding a worker slot
+setv RUNNER_OLDER_JOB_WAIT_MS=150000 # Longest wait for a ticket's older worker Job and its pod to be gone before a new run's Job; keep it a little above the worker pod's grace period (120 s)
 setv RUNNER_STATION_CONSUMER_ENABLED=false # Consume station.requested: check the ticket, check the budget, wait for capacity, create the worker Job, commit
 setv RUNNER_COMMAND_CONSUMER_ENABLED=true # Consume the station commands; the topic must exist, or the controller does not start
 setv RUNNER_BUDGET_CHECK_ENABLED=false # After the ticket check, ask forge-api's GET /v1/budget and wait while it is not allowed; keep false until forge-api serves it (GM-035)

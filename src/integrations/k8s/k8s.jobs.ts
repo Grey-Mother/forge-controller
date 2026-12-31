@@ -212,13 +212,13 @@ export class JobsRepository {
     return items;
   }
 
-  // Background propagation: the Job goes now, Kubernetes removes its pods right after.
+  // NOTE: foreground keeps the Job, terminating, until its pod is gone; resolves once the delete is accepted.
   async delete(name: string): Promise<boolean> {
     try {
       const request: Promise<unknown> = this.batchApi.deleteNamespacedJob({
         name,
         namespace: this.namespace,
-        propagationPolicy: 'Background',
+        propagationPolicy: 'Foreground',
       });
 
       await withTimeout(request, this.requestTimeoutMs);
@@ -240,6 +240,18 @@ export class JobsRepository {
     const selector: string = selectorFor({
       [this.labels.MANAGED_BY]: this.managedBy,
       [this.labels.RUN_ID]: runId.toLowerCase(),
+    });
+
+    const jobs: V1Job[] = await this.list(selector);
+
+    return jobs;
+  }
+
+  // NOTE: always both labels, as in listByRun.
+  async listByTicket(ticketId: string): Promise<V1Job[]> {
+    const selector: string = selectorFor({
+      [this.labels.MANAGED_BY]: this.managedBy,
+      [this.labels.TICKET_ID]: ticketId.toLowerCase(),
     });
 
     const jobs: V1Job[] = await this.list(selector);

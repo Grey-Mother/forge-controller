@@ -1,4 +1,3 @@
-import { StationFlow } from '../../src/runner/station.consumer';
 import { StationConsumer } from '../../src/runner/runner.types';
 import { vi } from 'vitest';
 
@@ -11,6 +10,7 @@ const { env, server, register, exit, K8sClient, create, logger } = vi.hoisted(()
     KAFKA_STATION_COMMANDS_TOPIC: 'forge.station.commands',
     KAFKA_IDLE_HEARTBEAT_INTERVAL: 10_000,
     KAFKA_SESSION_TIMEOUT: 30_000,
+    RUNNER_OLDER_JOB_WAIT_MS: 150_000,
   },
   server: {
     on: vi.fn(),
@@ -23,7 +23,7 @@ const { env, server, register, exit, K8sClient, create, logger } = vi.hoisted(()
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   // NOTE: kept across vi.resetModules(), so every boot calls the same mocks.
   create: {
-    flow: vi.fn(() => vi.fn()),
+    flow: vi.fn<(deps: { olderJobs: unknown }) => unknown>(() => vi.fn()),
     station: vi.fn<(options: { flow: unknown }) => unknown>(),
     command: vi.fn<(options: { topic: string; jobs: unknown }) => unknown>(),
   },
@@ -63,6 +63,7 @@ vi.mock('http', () => ({ default: { createServer: () => server } }));
 describe('When booting the server', function () {
   type StationModule = typeof import('../../src/runner/station.consumer');
   type JobsModule = typeof import('../../src/integrations/k8s/k8s.jobs');
+  type OlderJobsModule = typeof import('../../src/runner/older-jobs');
   type RunCheckModule = typeof import('../../src/runner/run-check');
 
   const LISTENING_LOG: string = 'Server listening on port: 4500';
@@ -120,7 +121,7 @@ describe('When booting the server', function () {
     };
 
     const calls: { flow: unknown }[] = create.station.mock.calls.map(([given]) => given);
-    const flow: StationFlow | undefined = create.flow.mock.results[0]?.value;
+    const flow: unknown = create.flow.mock.results[0]?.value;
 
     expect(create.flow).toHaveBeenCalledTimes(1);
     expect(flow).toEqual(expect.any(Function));
@@ -144,6 +145,16 @@ describe('When booting the server', function () {
         jobs: expect.any(JobsRepository),
       }),
     );
+  });
+
+  it('should give the flow an OlderJobs with the configured wait', async function () {
+    await boot(3);
+
+    const { OlderJobs }: OlderJobsModule = await vi.importActual('../../src/runner/older-jobs');
+    const [[deps]]: { olderJobs: unknown }[][] = create.flow.mock.calls;
+
+    expect(deps.olderJobs).toBeInstanceOf(OlderJobs);
+    expect(deps.olderJobs).toMatchObject({ config: { maxWaitMs: 150_000 } });
   });
 
   it('should give the command consumer its topic and the Jobs repository', async function () {

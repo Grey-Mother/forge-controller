@@ -59,6 +59,10 @@ export const Commands = {
   ],
 } as const;
 
+export const OlderJobWait = {
+  POLL_INTERVAL_MS: 2000,
+} as const;
+
 export const WorkerJob = {
   // NOTE: the job-name label Kubernetes puts on the pod caps the Job name at 63 characters.
   NAME_MAX_LENGTH: 63,
@@ -71,8 +75,8 @@ export const WorkerJob = {
   // NOTE: runs of characters a DNS-1123 label cannot hold become one '-'.
   NAME_INVALID_CHARS: /[^a-z0-9]+/g,
   NAME_EDGE_DASHES: /^-+|-+$/g,
-  // NOTE: a run id is a UUID (any case), so it is also a valid label value.
-  RUN_ID_PATTERN: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  // NOTE: a run id and a ticket id are UUIDs (any case), so each is also a valid label value.
+  UUID_PATTERN: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   RUN_CODE_PATTERN: /^[0-9a-f]{64}$/,
   RUN_CODE_RULE: '64 lower-case hex characters',
 } as const;

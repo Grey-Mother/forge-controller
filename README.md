@@ -34,7 +34,8 @@ Debug routes, mounted only when `ENABLE_DEBUG_ROUTES=true` (local and staging). 
   first (`400`); if Kubernetes still rejects the Job, the worker Job template is at fault and the
   answer is a logged `500`.
 - `GET /v1/k8s/capacity`: the capacity decision (`admitted`, `running`, `maxWorkers`, `blockedBy`)
-- `DELETE /v1/k8s/jobs/:name`: delete a Job and its pods
+- `DELETE /v1/k8s/jobs/:name`: delete a Job and its pods. Answers `204` once Kubernetes accepts the
+  delete; the Job stays readable, terminating, until its pod is gone.
 - `GET /v1/k8s/pods?labelSelector=` · `GET /v1/k8s/pods/:name`
 
 ## Kubernetes
@@ -49,7 +50,10 @@ The controller talks to the Kubernetes API through `src/integrations/k8s/`:
 - `k8s.jobs.ts`: create, get, list, delete and count running worker Jobs, plus the worker Job builder
   (one pod, never retried, no service-account token, TTL after finish; see below).
   `deleteRunning(runId)` deletes a run's running Jobs. It always selects on both the managed-by and
-  the run-id label, so it never touches a Job the controller did not create.
+  the run-id label, so it never touches a Job the controller did not create. `listByTicket(ticketId)`
+  lists a ticket's Jobs in the same way, by the managed-by and the ticket-id label. Every delete uses
+  foreground propagation: the Job stays, terminating, until its pod is gone, and does not count as
+  running meanwhile.
 - `k8s.template.ts`: loads the worker Job template (see below).
 - `k8s.pods.ts`: get and list pods (read-only).
 
@@ -66,9 +70,10 @@ Kubernetes is the count, so the controller keeps no state.
   the whole wait, so the consumer stays in its group even though the retry interval is longer than
   the session timeout. `signal` stops it on shutdown.
 
-The station flow (`src/runner/station.flow.ts`) runs: ticket check, [run check](#run-check), budget
-check (when `RUNNER_BUDGET_CHECK_ENABLED` is on, and never for a run on a plan), capacity wait, run
-check again, create the Job, run check once more, commit. The offset is committed only after
+The station flow (`src/runner/station.flow.ts`) runs: ticket check, [run check](#run-check), clear the
+ticket's [older Jobs](#one-worker-per-ticket), budget check (when `RUNNER_BUDGET_CHECK_ENABLED` is on,
+and never for a run on a plan), capacity wait, run check and clear again, create the Job, run check
+once more, commit. The offset is committed only after
 the Job exists (created, or already there for the same run: AlreadyExists), or once the run has ended
 and none of its Jobs run. A crash or rebalance before the commit redelivers the message; its create hits
 AlreadyExists and commits, so a run never gets a second worker. While the flow waits, the consumer
@@ -192,12 +197,13 @@ Concurrency step 3 (Create) from the design: one worker Job per run, safe to rep
   same run always gets the same name; the hash keeps runs that sanitize or cut alike (`GM_42` and
   `GM-42`) apart. The run id is a UUID, so its case does not change the name.
 - `src/runner/job-creator.ts`: `JobCreator.createForStation(message)` takes a parsed
-  `station.requested` message and rejects a run id that is not a UUID (`BadRequestError`). It then
+  `station.requested` message and rejects a run id or a ticket id that is not a UUID
+  (`BadRequestError`). It then
   builds the worker Job from the Job template, filling its placeholders with `templateValuesFor`
   (run id, agent type, ticket id, run code, MCP code, and the template's `default-model`, read for
   every Job). It adds
-  the `<prefix>/run-id` label on the Job and pod and sets `activeDeadlineSeconds` from its config,
-  so a pod that never starts fails instead of holding a worker slot. It sets nothing on a `worker`
+  the `<prefix>/run-id` and `<prefix>/ticket-id` labels (in lower case) on the Job and pod and sets
+  `activeDeadlineSeconds` from its config, so a pod that never starts fails instead of holding a worker slot. It sets nothing on a `worker`
   container: the agent's template has none, and its own `prepare` and `agent` containers read the
   run from the placeholders. Station and attempt reach the Job only through its name. A value a
   placeholder does not allow throws `TemplateValueError`, and nothing is created. A Job that already
@@ -290,6 +296,39 @@ Metrics: `forge_runner_waiting{blocked_by="forge_api"}`, shared with the ticket 
 is down at the last check, the Job runs but its request stays uncommitted, and later requests in
 that partition wait.
 
+## One worker per ticket
+
+Two workers of one ticket would push to the same branch. A new run's Job is therefore created only
+once every older worker of its ticket is gone. forge ends a ticket's run before it requests the next
+one, so when a request's run is open, a Job of the same ticket with another run id is stale: its stop
+was lost, or its pod is still shutting down.
+
+- `src/runner/older-jobs.ts`: `OlderJobs.clear({ ticketId, runId, requestId }, signal)` lists the Jobs
+  with the controller's `<prefix>/managed-by` label and the ticket's `<prefix>/ticket-id` label. It
+  deletes those of another run that still run, then lists again every 2 seconds until they are gone.
+  A Job that is already terminating, from a stop for example, is only waited for. A finished Job is
+  left alone. Deletes are in the foreground, so a Job is gone only after its pod is.
+- The station flow calls it twice, each time right after a [run check](#run-check) that finds the run
+  open: before the budget and capacity waits, since a stale Job may hold the very slot the request
+  would wait for, and again just before the create.
+- One wait lasts at most `RUNNER_OLDER_JOB_WAIT_MS` (chart: `runner.olderJobWaitMs`, default `150000`).
+  Keep it a little above the worker pod's termination grace period: the default allows for 120 seconds,
+  plus 30 for Kubernetes to remove the pod and the Job.
+- Past the limit, on a Kubernetes error, or on a shutdown or rebalance, no Job is created and nothing
+  is committed. The message is retried, and the retry waits for what is left.
+
+The cost: a consumer handles one message at a time, so while one request waits, the other requests of
+its consumer group wait too, for up to the limit per try. A pod that never goes away, on a dead node
+for example, holds up its group until the pod is removed or forge ends the run.
+
+A Job created before this version has no `<prefix>/ticket-id` label and is never matched, so the rule
+covers a ticket from its first run after the upgrade.
+
+Metrics: `forge_runner_older_jobs_deleted_total` (counter) and
+`forge_runner_older_job_wait_seconds{outcome}` (histogram; `gone`, `timeout`, `aborted` or `failed`),
+observed only when there was a Job to wait for. Each delete is logged with the ticket id, the old run
+id and the new run id.
+
 ## Station consumer
 
 `src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. It is off unless
@@ -361,11 +400,12 @@ Consumer lag alerts must cover both groups, and that of the [command consumer](#
   that shutdown owns the exit.
 - Shutdown stops the in-flight flow first, then disconnects.
 
-The flow wired at boot (`src/runner/station.flow.ts`) is described in [Concurrency](#concurrency).
-A missing or invalid ticket is committed with no Job, and any running Job of its run is deleted. A
-found ticket whose run is open waits for budget (when the budget check is on and the run is not on a
-plan), then for capacity. The [run check](#run-check) runs before these waits, and again before and
-after its Job is created, and the message is committed. A failed create is not committed and is retried.
+The flow wired at boot (`src/runner/station.flow.ts`) is described in [Concurrency](#concurrency). A
+missing or invalid ticket is committed with no Job, and any running Job of its run is deleted. A
+found ticket whose run is open waits for the ticket's [older Jobs](#one-worker-per-ticket) to be
+gone, then for budget (when the budget check is on and the run is not on a plan), then for capacity.
+The [run check](#run-check) runs before these waits, and again before and after its Job is created,
+and the message is committed. A failed create is not committed and is retried.
 
 ## Command consumer
 
@@ -405,9 +445,9 @@ not valid is left out and never blocks a stop. Fields not listed here are ignore
 | No value, over 64 KiB, not JSON, no `type`, or a stop without a valid `run_id` | `malformed`    | Committed     |
 | Stop, but Kubernetes fails or does not answer the list or the delete           | not counted    | Not committed |
 
-The offset of a stop is committed after the Job is deleted. An uncommitted stop is delivered again,
-and later commands in that partition wait for it. Handling one twice is safe: the second time finds no
-running Job.
+The offset of a stop is committed once Kubernetes accepts the delete. The Job then stays,
+terminating, until its pod is gone, and the ticket's next run [waits for it](#one-worker-per-ticket). An uncommitted stop is delivered again, and later commands in that
+partition wait for it. Handling one twice is safe: the second time finds no running Job.
 
 Metrics: `forge_runner_commands_total{type,result}` (counter; `type` is `stop` or `unknown`).
 
@@ -453,6 +493,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `RUNNER_BUDGET_CHECK_ENABLED`        | bool   | `false`                            | Ask forge-api's budget after the ticket check; see [Budget check](#budget-check).         |
 | `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: the sleep while full, out of budget or no answer.    |
 | `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS` | int    | `3600`                             | `activeDeadlineSeconds` on worker Jobs (at least 1); a pod that never starts fails then.  |
+| `RUNNER_OLDER_JOB_WAIT_MS`           | int    | `150000`                           | Longest wait for older Jobs; see [One worker per ticket](#one-worker-per-ticket).         |
 | `FORGE_API_URL`                      | url    | `http://<host-ip>:4600`            | The forge API's base URL; in the cluster, the chart's required `forgeApi.url`.            |
 | `FORGE_API_TIMEOUT_MS`               | int    | `5000`                             | forge-api request timeout (ms, at least 1); a timeout counts as no answer.                |
 
