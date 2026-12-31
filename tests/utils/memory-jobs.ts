@@ -53,7 +53,6 @@ function lookups(store: Map<string, V1Job>, keys: LabelKeys): Lookups {
     }),
     countRunning: vi.fn(async (): Promise<number> => {
       const running: V1Job[] = [...store.values()].filter(isJobRunning);
-
       const count: number = running.length;
 
       return count;

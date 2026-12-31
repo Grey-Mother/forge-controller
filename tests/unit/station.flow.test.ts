@@ -1015,6 +1015,7 @@ describe('createStationFlow', function () {
       await expect(taking(message, ctx)).rejects.toThrow(
         'Older worker Jobs of the ticket are not gone after 5000ms: old',
       );
+
       expect(jobs.create).not.toHaveBeenCalled();
       expect([...jobs.store.keys()]).toEqual(['old']);
     });
