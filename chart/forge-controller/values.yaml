@@ -76,6 +76,10 @@ runner:
   # activeDeadlineSeconds on every worker Job: a pod that never starts (bad image, missing
   # Secret) fails after this instead of holding a worker slot.
   jobActiveDeadlineSeconds: 3600
+  # Before a run's Job is created, the ticket's older Job is deleted, and the controller waits at
+  # most this long for it and its pod to be gone; past it, the request is retried. Keep it a little
+  # above the worker pod's termination grace period: 120 s, plus 30 s for Kubernetes to clean up.
+  olderJobWaitMs: 150000
   # Consume forge.station.requested: each request whose ticket exists gets a worker Job once
   # there is room under maxWorkers.
   stationConsumerEnabled: false

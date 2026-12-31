@@ -21,7 +21,9 @@ import { StationConsumerRole, StationConsumer } from './runner/runner.types';
 import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
 import { StationFlow, PLAN_ROLE } from './runner/station.consumer';
 import { createCommandConsumer } from './runner/command.consumer';
+import { OlderJobsConfig } from './runner/runner.types';
 import { JobCreator } from './runner/job-creator';
+import { OlderJobs } from './runner/older-jobs';
 import { RunCheck } from './runner/run-check';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
@@ -59,7 +61,7 @@ function createCapacity(jobs: WorkerBackend['jobs']): CapacityGate {
 
 // NOTE: the station flow's collaborators, built only when the consumer is on.
 function createFlow(backend: WorkerBackend, forgeApi: ForgeApiClient): StationFlow {
-  const { jobs, jobCreator, capacity }: WorkerBackend = backend;
+  const { jobs, jobCreator, olderJobs, capacity }: WorkerBackend = backend;
   const retry: TicketCheckConfig = { retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS };
   const ticketCheck: TicketCheck = new TicketCheck(forgeApi, retry);
   const budgetCheck: BudgetCheck | undefined = budgetCheckFor(
@@ -72,6 +74,7 @@ function createFlow(backend: WorkerBackend, forgeApi: ForgeApiClient): StationFl
     ticketCheck,
     capacity,
     runCheck,
+    olderJobs,
     jobCreator,
     jobs,
     retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS,
@@ -181,10 +184,12 @@ async function createKubernetesBackend(clients: Client[]): Promise<WorkerBackend
   const capacity: CapacityGate = createCapacity(jobs);
   const config: JobCreatorConfig = jobCreatorConfig();
   const jobCreator: JobCreator = new JobCreator(jobs, config);
+  const wait: OlderJobsConfig = { maxWaitMs: env.RUNNER_OLDER_JOB_WAIT_MS };
+  const olderJobs: OlderJobs = new OlderJobs(jobs, wait);
   const { ttlSecondsAfterFinished: jobTtlSeconds, defaultModel }: JobCreatorConfig = config;
   const debug: K8sRouterDeps = { jobs, pods, capacity, jobTtlSeconds, defaultModel };
 
-  return { jobs, jobCreator, capacity, debug };
+  return { jobs, jobCreator, olderJobs, capacity, debug };
 }
 
 async function createDockerBackend(clients: Client[]): Promise<WorkerBackend> {
@@ -207,7 +212,7 @@ async function createDockerBackend(clients: Client[]): Promise<WorkerBackend> {
 
   const capacity: CapacityGate = createCapacity(workers);
 
-  return { jobs: workers, jobCreator: workers, capacity };
+  return { jobs: workers, jobCreator: workers, olderJobs: workers, capacity };
 }
 
 async function listen(server: Server): Promise<void> {

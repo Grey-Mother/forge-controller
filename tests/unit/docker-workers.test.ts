@@ -1,10 +1,14 @@
 import { dockerSettings, filesFolder, githubApp, stationRequest } from '../utils/docker-run';
 import { StationJobResult, WorkerRun } from '../../src/runner/runner.types';
 import { DockerClient } from '../../src/integrations/docker/docker.client';
+import { DockerSettings, RunRequest } from '../../src/runner/runner.types';
 import { StationRequested } from '../../src/runner/station.message';
+import { createStationFlow } from '../../src/runner/station.flow';
 import { DockerWorkers } from '../../src/runner/docker-workers';
-import { DockerSettings } from '../../src/runner/runner.types';
+import { StationFlow } from '../../src/runner/station.consumer';
 import { FakeAnswer, FakeDocker } from '../utils/fake-docker';
+import { CapacityGate } from '../../src/runner/capacity';
+import { olderJobsDeleted } from '../utils/metrics';
 import { Sleep } from '../../src/runner/sleep';
 import { randomUUID } from 'crypto';
 import { rmSync } from 'fs';
@@ -16,6 +20,8 @@ const { logger } = vi.hoisted(() => ({
 }));
 
 vi.mock('../../src/helpers/logger', () => ({ logger }));
+// NOTE: the flow comes with the Kafka consumer's types, whose module reads its settings on import.
+vi.mock('../../src/helpers/env', () => ({ env: {} }));
 
 describe('DockerWorkers', function () {
   const DEADLINE_SECONDS: number = 3300;
@@ -344,6 +350,174 @@ describe('DockerWorkers', function () {
       docker.intercept = () => undefined;
       await check();
       expectNothingLeft();
+    });
+  });
+
+  describe('clear', function () {
+    const REMOVED_LOG: string = 'Removed an older run of the ticket';
+
+    let older: StationRequested;
+    let olderNames: string[];
+    let stop: AbortController;
+    let run: RunRequest;
+    let deleted: number;
+
+    beforeEach(async function () {
+      older = stationRequest({ ticket_id: request.ticket_id });
+      olderNames = [`forge-${older.run_id}-agent`, `forge-${older.run_id}-prepare`];
+      stop = new AbortController();
+      run = { ticketId: request.ticket_id, runId: request.run_id, requestId: randomUUID() };
+      settings = { ...settings, maxWorkers: 3 };
+      workers = build();
+      await workers.createForStation(older);
+      docker.calls = [];
+      deleted = await olderJobsDeleted();
+    });
+
+    it.each([
+      { label: 'the same case', format: (id: string): string => id },
+      { label: 'another case', format: (id: string): string => id.toUpperCase() },
+    ])('should remove an older run whose ticket id has $label', async function ({ format }) {
+      const ticketId: string = format(request.ticket_id);
+
+      await workers.clear({ ...run, ticketId }, stop.signal);
+
+      expectNothingLeft();
+      expect(changes()[0]).toBe(`POST /containers/forge-${older.run_id}-prepare/stop`);
+      await expect(olderJobsDeleted()).resolves.toBe(deleted + 1);
+      expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+        {
+          removed: olderNames,
+          ticketId,
+          oldRunId: older.run_id,
+          newRunId: request.run_id,
+          requestId: run.requestId,
+        },
+        REMOVED_LOG,
+      );
+    });
+
+    it('should match a run that was started with an upper-case ticket id', async function () {
+      const ticketId: string = randomUUID();
+      const upper: StationRequested = stationRequest({ ticket_id: ticketId.toUpperCase() });
+
+      await workers.createForStation(upper);
+      await workers.clear({ ...run, ticketId }, stop.signal);
+
+      expect([...docker.containers.keys()]).toEqual(olderNames);
+    });
+
+    it('should leave the run itself and the runs of other tickets', async function () {
+      await workers.createForStation(stationRequest());
+
+      const runId: string = older.run_id.toUpperCase();
+
+      docker.calls = [];
+      await workers.clear({ ...run, runId }, stop.signal);
+
+      expect(changes()).toEqual([]);
+    });
+
+    it('should remove a finished run, and not count it as running', async function () {
+      docker.exit(`forge-${older.run_id}-prepare`, 1);
+      await workers.clear(run, stop.signal);
+
+      expectNothingLeft();
+      await expect(olderJobsDeleted()).resolves.toBe(deleted);
+    });
+
+    it('should not remove a run that starts while it waits for the lock', async function () {
+      const newer: StationRequested = stationRequest({ ticket_id: request.ticket_id });
+      const first: StationRequested = stationRequest();
+      const start: Promise<StationJobResult> = workers.createForStation(first);
+
+      // NOTE: from here the first start holds the lock, so the newer one is ahead of the removal.
+      await vi.waitFor(() => expect(docker.calls).toContain('POST /volumes/create'), {
+        interval: 1,
+      });
+
+      const newerStart: Promise<StationJobResult> = workers.createForStation(newer);
+
+      docker.intercept = async (call): Promise<undefined> => {
+        if (call === 'POST /containers/create') await listed;
+      };
+
+      const listed: Promise<void> = vi.waitFor(
+        () => expect(docker.calls).toContain('GET /containers/json'),
+        { interval: 1 },
+      );
+
+      await Promise.all([start, newerStart, workers.clear(run, stop.signal)]);
+
+      expect(docker.containers.has(`forge-${older.run_id}-agent`)).toBe(false);
+      expect(docker.containers.has(`forge-${newer.run_id}-agent`)).toBe(true);
+    });
+
+    it('should remove nothing once it is stopped', async function () {
+      const reason: Error = new Error('stopped');
+
+      stop.abort(reason);
+
+      await expect(workers.clear(run, stop.signal)).rejects.toBe(reason);
+      expect(docker.calls).toEqual([]);
+    });
+
+    it('should reject when it is stopped during the removal', async function () {
+      const reason: Error = new Error('stopped');
+
+      docker.intercept = (call): undefined => {
+        if (call.endsWith('/stop')) stop.abort(reason);
+      };
+
+      await expect(workers.clear(run, stop.signal)).rejects.toBe(reason);
+    });
+
+    describe('in the station flow', function () {
+      let flow: StationFlow;
+
+      beforeEach(function () {
+        flow = createStationFlow({
+          ticketCheck: {
+            waitForTicket: async ({ ticketId: id }) => ({
+              id,
+              key: 'GM-42',
+              title: 't',
+              status: 'ready',
+              repositories: [],
+            }),
+          },
+          runCheck: { isOpen: async () => true },
+          capacity: new CapacityGate(workers, { maxWorkers: 3, retryIntervalMs: 1 }),
+          olderJobs: workers,
+          jobCreator: workers,
+          jobs: workers,
+          retryIntervalMs: 1,
+        });
+      });
+
+      it('should have removed the older run before it creates the new one', async function () {
+        await flow(request, { requestId: run.requestId, signal: stop.signal });
+
+        const removal: number = docker.calls.indexOf(`DELETE /containers/${olderNames[0]}`);
+        const create: number = docker.calls.findIndex(isCreate);
+
+        expect(removal).toBeGreaterThan(-1);
+        expect(create).toBeGreaterThan(removal);
+        expect([...docker.containers.keys()]).toEqual([agent, prepare]);
+      });
+
+      it('should not create the new run when the removal fails', async function () {
+        failOnce(`POST /containers/${olderNames[1]}/stop`);
+
+        await expect(
+          flow(request, { requestId: run.requestId, signal: stop.signal }),
+        ).rejects.toMatchObject({
+          message: `Docker POST /containers/${olderNames[1]}/stop failed: 500 broken`,
+        });
+
+        expect(docker.calls.filter(isCreate)).toEqual([]);
+        expect([...docker.containers.keys()]).toEqual(olderNames);
+      });
     });
   });
 

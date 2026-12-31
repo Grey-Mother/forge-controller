@@ -84,6 +84,7 @@ const env = cleanEnv(process.env, {
   RUNNER_MAX_WORKERS: nonNegativeInt(), // 0 admits nothing (a pause)
   RUNNER_RETRY_INTERVAL_MS: timerMs(),
   RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: positiveInt(),
+  RUNNER_OLDER_JOB_WAIT_MS: timerMs(),
   // NOTE: off by default; turning the consumer on is a rollout decision.
   RUNNER_STATION_CONSUMER_ENABLED: bool(),
   RUNNER_COMMAND_CONSUMER_ENABLED: bool(),

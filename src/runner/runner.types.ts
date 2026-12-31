@@ -12,6 +12,7 @@ import type { StationFlow } from './station.consumer';
 import type { BudgetCheck } from './budget-check';
 import type { JobCreator } from './job-creator';
 import type { CapacityGate } from './capacity';
+import type { OlderJobs } from './older-jobs';
 import type { RunCheck } from './run-check';
 import type { Sleep } from './sleep';
 
@@ -37,6 +38,12 @@ export interface JobCreatorConfig {
   defaultModel: () => string;
 }
 
+export interface OlderJobsConfig {
+  maxWaitMs: number;
+}
+
+export type OlderJobsOutcome = 'gone' | 'timeout' | 'aborted' | 'failed';
+
 export interface CommandConsumerOptions {
   topic: string;
   jobs: Pick<JobsRepository, 'deleteRunning'>;
@@ -52,6 +59,7 @@ export interface StationFlowDeps {
   budgetCheck?: Pick<BudgetCheck, 'isAllowed'>;
   capacity: Pick<CapacityGate, 'waitForCapacity'>;
   runCheck: Pick<RunCheck, 'isOpen'>;
+  olderJobs: Pick<OlderJobs, 'clear'>;
   jobCreator: Pick<JobCreator, 'createForStation'>;
   jobs: Pick<JobsRepository, 'deleteRunning'>;
   // NOTE: the wait before the ticket and the budget are checked again after the budget said no.
@@ -140,6 +148,7 @@ export interface RunPollerOptions {
 export interface WorkerBackend {
   jobs: Pick<JobsRepository, 'deleteRunning' | 'countRunning' | 'listRuns'>;
   jobCreator: StationFlowDeps['jobCreator'];
+  olderJobs: StationFlowDeps['olderJobs'];
   capacity: CapacityGate;
   // NOTE: the /v1/k8s debug routes' dependencies; Docker has none.
   debug?: K8sRouterDeps;

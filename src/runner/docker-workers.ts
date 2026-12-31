@@ -4,11 +4,13 @@ import { ContainerSpec, StationConsumer, StationJobResult, WorkerRun } from './r
 import { DockerContainer, DockerVolume, Labels } from '../integrations/docker/docker.types';
 import { DockerClient } from '../integrations/docker/docker.client';
 import { readRunFiles, verifyFiles } from './docker-files';
+import { olderJobsDeletedCounter } from './runner.metrics';
 import { StationRequested } from './station.message';
 import { DockerEnv } from '../helpers/env.docker';
 import { DockerRun } from '../helpers/constants';
 import { defaultSleep, Sleep } from './sleep';
 import { buildRunSpec } from './docker-spec';
+import { RunRequest } from './runner.types';
 import { logger } from '../helpers/logger';
 
 const { LABELS }: typeof DockerRun = DockerRun;
@@ -70,6 +72,18 @@ export class DockerWorkers implements StationConsumer {
     return removed;
   }
 
+  // NOTE: listed before the lock: a run started while this waits for it may be newer, so it is not removed.
+  async clear(run: RunRequest, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+
+    const older: DockerRunState[] = await this.listOlder(run);
+
+    for (const stale of older) await this.exclusive(() => this.removeOlder(stale, run, signal));
+
+    // NOTE: an abort that lands during a removal must not let the new run start.
+    signal.throwIfAborted();
+  }
+
   async countRunning(): Promise<number> {
     const runs: WorkerRun[] = await this.listRuns();
     const count: number = runningCount(runs);
@@ -124,6 +138,38 @@ export class DockerWorkers implements StationConsumer {
     const runs: DockerRunState[] = groupRuns(containers);
 
     return runs;
+  }
+
+  private async listOlder({ ticketId, runId }: RunRequest): Promise<DockerRunState[]> {
+    const id: string = runId.toLowerCase();
+    const labels: Labels = { ...this.ownLabels(), [LABELS.TICKET_ID]: ticketId.toLowerCase() };
+    const containers: DockerContainer[] = await this.client.listContainers(labels);
+    const runs: DockerRunState[] = groupRuns(containers);
+    const older: DockerRunState[] = runs.filter((run) => run.runId !== id);
+
+    return older;
+  }
+
+  private async removeOlder(
+    stale: DockerRunState,
+    { ticketId, runId: newRunId, requestId }: RunRequest,
+    signal: AbortSignal,
+  ): Promise<void> {
+    signal.throwIfAborted();
+
+    const { runId: oldRunId }: DockerRunState = stale;
+    const phase: RunPhase = this.phase(stale);
+    const removed: string[] = await this.remove(oldRunId);
+
+    // NOTE: another lane or the poller removed it while this waited for the lock.
+    if (!removed.length) return;
+
+    if (isRunning(phase)) olderJobsDeletedCounter.inc();
+
+    logger.info(
+      { removed, ticketId, oldRunId, newRunId, requestId },
+      'Removed an older run of the ticket',
+    );
   }
 
   private phase(run: DockerRunState): RunPhase {

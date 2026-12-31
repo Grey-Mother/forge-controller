@@ -31,6 +31,7 @@ const valid: Record<string, string> = {
   RUNNER_MAX_WORKERS: '10',
   RUNNER_RETRY_INTERVAL_MS: '15000',
   RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: '3600',
+  RUNNER_OLDER_JOB_WAIT_MS: '150000',
   RUNNER_STATION_CONSUMER_ENABLED: 'false',
   RUNNER_COMMAND_CONSUMER_ENABLED: 'true',
   RUNNER_BUDGET_CHECK_ENABLED: 'false',
@@ -120,6 +121,25 @@ describe('env: forge-api settings', function () {
       { label: 'longer than a timer can wait', value: '2147483648' },
     ])('should fail fast when it is $label', async function ({ value }) {
       await expect(loadEnv({ K8S_REQUEST_TIMEOUT_MS: value })).rejects.toThrow('process.exit(1)');
+    });
+  });
+
+  describe('RUNNER_OLDER_JOB_WAIT_MS', function () {
+    it('should accept a wait in ms', async function () {
+      const loaded: unknown = await loadEnv({ RUNNER_OLDER_JOB_WAIT_MS: '150000' });
+
+      expect(loaded).toMatchObject({ RUNNER_OLDER_JOB_WAIT_MS: 150000 });
+    });
+
+    it.each([
+      { label: 'missing', value: undefined },
+      { label: '0', value: '0' },
+      { label: 'not an integer', value: '2.5' },
+      { label: 'longer than a timer can wait', value: '2147483648' },
+    ])('should fail fast when it is $label', async function ({ value }) {
+      const loading: Promise<unknown> = loadEnv({ RUNNER_OLDER_JOB_WAIT_MS: value });
+
+      await expect(loading).rejects.toThrow('process.exit(1)');
     });
   });
 

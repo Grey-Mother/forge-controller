@@ -215,7 +215,8 @@ function runLabels(prefix: string, request: StationRequested): Labels {
   const labels: Labels = {
     [LABELS.OWNER]: prefix,
     [LABELS.RUN_ID]: request.run_id.toLowerCase(),
-    [LABELS.TICKET_ID]: request.ticket_id,
+    // NOTE: lower case, since a label filter matches exactly and forge may send either case.
+    [LABELS.TICKET_ID]: request.ticket_id.toLowerCase(),
   };
 
   return labels;

@@ -17,7 +17,7 @@ function normalizedRun({
   station,
   attempt,
 }: StationRequested): StationJobRequest {
-  if (!WorkerJob.RUN_ID_PATTERN.test(run_id))
+  if (!WorkerJob.UUID_PATTERN.test(run_id))
     throw new BadRequestError(`Run id '${run_id}' is not a UUID`);
 
   const run: StationJobRequest = {
@@ -30,11 +30,25 @@ function normalizedRun({
   return run;
 }
 
-// NOTE: the run id is a checked UUID, so it is a valid label value; ticket and station may not be.
-function runLabels(labels: LabelKeys, { runId }: StationJobRequest): Record<string, string> {
-  const runLabel: Record<string, string> = { [labels.RUN_ID]: runId };
+// NOTE: apart from normalizedRun, since the Job name is made of that run and must not change.
+function normalizedTicketId({ ticket_id }: StationRequested): string {
+  if (!WorkerJob.UUID_PATTERN.test(ticket_id))
+    throw new BadRequestError(`Ticket id '${ticket_id}' is not a UUID`);
 
-  return runLabel;
+  const ticketId: string = ticket_id.toLowerCase();
+
+  return ticketId;
+}
+
+// NOTE: both ids are checked UUIDs, so they are valid label values; ticket and station may not be.
+function runLabels(
+  labels: LabelKeys,
+  { runId }: StationJobRequest,
+  ticketId: string,
+): Record<string, string> {
+  const ids: Record<string, string> = { [labels.RUN_ID]: runId, [labels.TICKET_ID]: ticketId };
+
+  return ids;
 }
 
 // NOTE: an existing Job of the same run counts as created, so a redelivered message starts no second worker.
@@ -48,9 +62,10 @@ export class JobCreator {
   // template has no 'worker' container to put env on. Station and attempt are only in the name.
   async createForStation(message: StationRequested): Promise<StationJobResult> {
     const run: StationJobRequest = normalizedRun(message);
+    const ticketId: string = normalizedTicketId(message);
     const name: string = jobName(run);
     const template: TemplateValues = templateValuesFor(message, this.config.defaultModel());
-    const labels: Record<string, string> = runLabels(this.jobs.labels, run);
+    const labels: Record<string, string> = runLabels(this.jobs.labels, run, ticketId);
     const job: V1Job = this.jobs.buildWorkerJob({
       name,
       template,

@@ -188,7 +188,11 @@ describe('When booting without Kafka', function () {
       });
 
       expect(create.flow).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ jobCreator: options.workers, jobs: options.workers }),
+        expect.objectContaining({
+          jobCreator: options.workers,
+          jobs: options.workers,
+          olderJobs: options.workers,
+        }),
       );
 
       expect(docker.verifyAccess).toHaveBeenCalledBefore(docker.run);

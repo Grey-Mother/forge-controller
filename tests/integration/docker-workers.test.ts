@@ -74,13 +74,19 @@ describe('Runs as real Docker containers', function () {
     const forgeApi: ForgeApiClient = new ForgeApiClient({ baseUrl: forgeApiUrl, timeoutMs: 5000 });
     const retry: { retryIntervalMs: number } = { retryIntervalMs: INTERVAL_MS };
 
-    workers = new DockerWorkers(client, settingsOf(deadlineSeconds));
+    const settings: DockerSettings = settingsOf(deadlineSeconds);
+    const ticketCheck: TicketCheck = new TicketCheck(forgeApi, retry);
+    const runCheck: RunCheck = new RunCheck(forgeApi, retry);
 
+    workers = new DockerWorkers(client, settings);
+
+    const capacity: CapacityGate = new CapacityGate(workers, { ...retry, maxWorkers: 1 });
     const flow: StationFlow = createStationFlow({
       ...retry,
-      ticketCheck: new TicketCheck(forgeApi, retry),
-      runCheck: new RunCheck(forgeApi, retry),
-      capacity: new CapacityGate(workers, { ...retry, maxWorkers: 1 }),
+      ticketCheck,
+      runCheck,
+      capacity,
+      olderJobs: workers,
       jobCreator: workers,
       jobs: workers,
     });
@@ -111,8 +117,12 @@ describe('Runs as real Docker containers', function () {
     prefix = `forge-test-${randomUUID().slice(0, 8)}`;
     image = `${prefix}:v1`;
     client = new DockerClient('/var/run/docker.sock');
-    folder = filesFolder(githubApp());
-    docker('build', '-q', '-t', image, join(__dirname, '../fixtures/docker-agent'));
+
+    const context: string = join(__dirname, '../fixtures/docker-agent');
+    const files: Record<string, string> = githubApp();
+
+    folder = filesFolder(files);
+    docker('build', '-q', '-t', image, context);
     docker('network', 'create', prefix);
     forge = new FakeForge();
 

@@ -109,11 +109,16 @@ describe('RunPoller', function () {
       return count;
     };
 
+    const clear = async (): Promise<void> => {
+      calls.push('older runs');
+    };
+
     const flow: StationFlow = createStationFlow({
       ticketCheck: new TicketCheck(forgeApi, retry),
       budgetCheck: new BudgetCheck(forgeApi),
       capacity: new CapacityGate({ countRunning }, { ...retry, maxWorkers }, hold),
       runCheck: new RunCheck(forgeApi, retry),
+      olderJobs: { clear },
       jobCreator: { createForStation },
       jobs: { deleteRunning },
       retryIntervalMs: RETRY_INTERVAL_MS,
@@ -233,7 +238,18 @@ describe('RunPoller', function () {
     answer.requested = [waiting];
     await start();
 
-    expect(calls).toEqual(['ticket', 'run', 'budget', 'capacity', 'run', 'create', 'run']);
+    expect(calls).toEqual([
+      'ticket',
+      'run',
+      'older runs',
+      'budget',
+      'capacity',
+      'run',
+      'older runs',
+      'create',
+      'run',
+    ]);
+
     expect(createForStation).toHaveBeenCalledExactlyOnceWith(waiting);
   });
 

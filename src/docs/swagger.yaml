@@ -128,7 +128,7 @@ paths:
         - $ref: '#/components/parameters/ResourceName'
       responses:
         '204':
-          description: Deleted
+          description: Delete accepted; the Job stays, terminating, until its pod is gone
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
