@@ -95,3 +95,48 @@ export const RunPolling = {
   // NOTE: before the backend (5), which a flow in progress may still be using.
   SHUTDOWN_PRIORITY: 1,
 } as const;
+
+export const Docker = {
+  // NOTE: the version is in the path, so a daemon older than Docker 25 refuses every call clearly.
+  BASE_URL: 'http://docker/v1.44',
+  CALL_TIMEOUT_MS: 10_000,
+  // NOTE: longer than the grace, so Docker can answer after it had to kill the container.
+  STOP_TIMEOUT_MS: 45_000,
+  STOP_GRACE_SECONDS: 30,
+  PULL_TIMEOUT_MS: 900_000,
+} as const;
+
+export const DockerRun = {
+  IMAGE_WITH_TAG: /(:[\w][\w.-]{0,127}|@sha256:[0-9a-f]{64})$/,
+  PREFIX_PATTERN: /^[a-z0-9][a-z0-9-]{0,30}$/,
+  AGENT_TIMEOUT_DEFAULT: '2700',
+  // NOTE: the user of the agent image; the controller must be the same one to share files with it.
+  USER_ID: 1000,
+  USER: '1000:1000',
+  ROOT_USER: '0:0',
+  NO_NETWORK: 'none',
+  BYTES_PER_MB: 1024 * 1024,
+  LABELS: {
+    OWNER: 'forge.owner',
+    RUN_ID: 'forge.run-id',
+    TICKET_ID: 'forge.ticket-id',
+    ROLE: 'forge.role',
+  },
+  ROLES: { VOLUMES: 'volumes', PREPARE: 'prepare', AGENT: 'agent' },
+  PREPARE_COMMAND: ['node', '/opt/agent/src/prepare.js'],
+  AGENT_COMMAND: ['node', '/opt/agent/src/run.js'],
+  TARGETS: {
+    WORKSPACE: '/workspace',
+    OUT: '/out',
+    META: '/meta',
+    GITHUB_TOKEN: '/secrets/github',
+    GITHUB_APP: '/secrets/github-app',
+    CONTEXT: '/context',
+    CONFIG: '/config',
+  },
+  // NOTE: what `prepare` cannot work without; checked at startup.
+  GITHUB_APP_FILES: ['app-id', 'private-key.pem', 'org'],
+  WATCH_INTERVAL_MS: 2000,
+  // NOTE: after the poller (1), whose flow in progress may still be starting a run.
+  SHUTDOWN_PRIORITY: 5,
+} as const;
