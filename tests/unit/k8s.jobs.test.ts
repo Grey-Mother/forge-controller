@@ -435,14 +435,14 @@ describe('JobsRepository', function () {
   });
 
   describe('delete', function () {
-    it('should delete with background propagation so the pods go too', async function () {
+    it('should delete with foreground propagation, so the Job stays until its pod is gone', async function () {
       api.deleteNamespacedJob.mockResolvedValue({});
 
       await expect(jobs.delete('a')).resolves.toBe(true);
       expect(api.deleteNamespacedJob).toHaveBeenCalledWith({
         name: 'a',
         namespace: NAMESPACE,
-        propagationPolicy: 'Background',
+        propagationPolicy: 'Foreground',
       });
     });
 
@@ -499,8 +499,8 @@ describe('JobsRepository', function () {
       });
 
       expect(api.deleteNamespacedJob.mock.calls).toEqual([
-        [{ name: 'pending', namespace: NAMESPACE, propagationPolicy: 'Background' }],
-        [{ name: 'active', namespace: NAMESPACE, propagationPolicy: 'Background' }],
+        [{ name: 'pending', namespace: NAMESPACE, propagationPolicy: 'Foreground' }],
+        [{ name: 'active', namespace: NAMESPACE, propagationPolicy: 'Foreground' }],
       ]);
     });
 

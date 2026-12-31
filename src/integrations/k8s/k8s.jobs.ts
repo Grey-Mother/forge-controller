@@ -212,13 +212,13 @@ export class JobsRepository {
     return items;
   }
 
-  // Background propagation: the Job goes now, Kubernetes removes its pods right after.
+  // NOTE: foreground keeps the Job, terminating, until its pod is gone; resolves once the delete is accepted.
   async delete(name: string): Promise<boolean> {
     try {
       const request: Promise<unknown> = this.batchApi.deleteNamespacedJob({
         name,
         namespace: this.namespace,
-        propagationPolicy: 'Background',
+        propagationPolicy: 'Foreground',
       });
 
       await withTimeout(request, this.requestTimeoutMs);
