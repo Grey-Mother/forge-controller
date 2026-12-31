@@ -1,22 +1,19 @@
 import { failureOf, groupRuns, isActive, isRunning, lastContainer, phaseOf } from './docker-phase';
-import { DockerContainer, DockerVolume, Labels } from '../integrations/docker/docker.types';
 import { DockerRunState, DockerSettings, RunFiles, RunPhase, RunSpec } from './runner.types';
-import { StationConsumer, StationJobResult, WorkerRun } from './runner.types';
+import { ContainerSpec, StationConsumer, StationJobResult, WorkerRun } from './runner.types';
+import { DockerContainer, DockerVolume, Labels } from '../integrations/docker/docker.types';
 import { DockerClient } from '../integrations/docker/docker.client';
 import { readRunFiles, verifyFiles } from './docker-files';
 import { StationRequested } from './station.message';
-import { defaultSleep, Sleep } from './sleep';
+import { DockerEnv } from '../helpers/env.docker';
 import { DockerRun } from '../helpers/constants';
+import { defaultSleep, Sleep } from './sleep';
 import { buildRunSpec } from './docker-spec';
 import { logger } from '../helpers/logger';
 
-const { LABELS } = DockerRun;
+const { LABELS }: typeof DockerRun = DockerRun;
 
-/**
- * Runs agents as Docker containers. Docker is the only record of what was started, so a restarted
- * controller goes on with the runs it finds. A finished run keeps its containers until forge says
- * it has ended: that is what stops a second start of a run forge still lists as waiting.
- */
+// NOTE: a finished run keeps its containers until forge ends it, which stops a second start.
 export class DockerWorkers implements StationConsumer {
   readonly shutdownPriority: number = DockerRun.SHUTDOWN_PRIORITY;
   private readonly stopping: AbortController = new AbortController();
@@ -46,7 +43,9 @@ export class DockerWorkers implements StationConsumer {
 
   // NOTE: agents keep running; the next start finds them in Docker.
   async close(): Promise<void> {
-    this.stopping.abort(new Error('controller is shutting down'));
+    const reason: Error = new Error('controller is shutting down');
+
+    this.stopping.abort(reason);
     await this.watching;
     await this.lock;
   }
@@ -58,21 +57,22 @@ export class DockerWorkers implements StationConsumer {
     await this.pullIfMissing();
 
     const created: boolean = await this.exclusive(() => this.start(spec));
-    const { name } = spec.containers.agent;
+    const { name }: ContainerSpec = spec.containers.agent;
 
     return { name, created };
   }
 
   // NOTE: removes a finished run too, unlike Kubernetes, whose TTL does that.
   async deleteRunning(runId: string): Promise<string[]> {
-    const removed: string[] = await this.exclusive(() => this.remove(runId.toLowerCase()));
+    const id: string = runId.toLowerCase();
+    const removed: string[] = await this.exclusive(() => this.remove(id));
 
     return removed;
   }
 
   async countRunning(): Promise<number> {
     const runs: WorkerRun[] = await this.listRuns();
-    const { length: count }: WorkerRun[] = runs.filter(({ running }) => running);
+    const count: number = runningCount(runs);
 
     return count;
   }
@@ -134,7 +134,7 @@ export class DockerWorkers implements StationConsumer {
   }
 
   private async pullIfMissing(): Promise<void> {
-    const { AGENT_IMAGE: image } = this.settings.docker;
+    const { AGENT_IMAGE: image }: DockerEnv = this.settings.docker;
     const present: boolean = await this.client.hasImage(image);
 
     if (present) return;
@@ -163,7 +163,7 @@ export class DockerWorkers implements StationConsumer {
 
   // NOTE: counted again under the lock: both lanes may have seen the same free slot.
   private assertRoom(runs: WorkerRun[]): void {
-    const { length: count }: WorkerRun[] = runs.filter(({ running }) => running);
+    const count: number = runningCount(runs);
     const { maxWorkers }: DockerSettings = this.settings;
 
     if (count >= maxWorkers)
@@ -244,7 +244,8 @@ export class DockerWorkers implements StationConsumer {
 
   private async watchOnce(): Promise<void> {
     const runs: DockerRunState[] = await this.loadRuns();
-    const runIds: Set<string> = new Set(runs.map(({ runId }) => runId));
+    const ids: string[] = runs.map(({ runId }) => runId);
+    const runIds: Set<string> = new Set(ids);
 
     this.finished = this.finished.intersection(runIds);
     this.failing = this.failing.intersection(runIds);
@@ -314,6 +315,12 @@ export class DockerWorkers implements StationConsumer {
 
     for (const { name } of loose) await this.client.removeVolume(name);
   }
+}
+
+function runningCount(runs: WorkerRun[]): number {
+  const { length: count }: WorkerRun[] = runs.filter(({ running }) => running);
+
+  return count;
 }
 
 function isFinished(phase: RunPhase): boolean {

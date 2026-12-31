@@ -33,8 +33,15 @@ const runnerBackend: BaseValidator<string> = makeValidator<string>((input: strin
   return input;
 });
 
+interface Modes {
+  RUN_QUEUE: string;
+  RUNNER_BACKEND: string;
+  RUN_POLL_INTERVAL_MS: number;
+  CONTROLLER_TOKEN: string;
+}
+
 // NOTE: apart from env.ts, whose every variable the chart must set; these have defaults.
-const modes = cleanEnv(process.env, {
+const modes: Modes = cleanEnv(process.env, {
   RUN_QUEUE: str({ choices: Object.values(RunQueue), default: RunQueue.KAFKA }),
   RUNNER_BACKEND: runnerBackend({ default: RunnerBackend.KUBERNETES }),
   RUN_POLL_INTERVAL_MS: timerMs({ default: 5000 }),

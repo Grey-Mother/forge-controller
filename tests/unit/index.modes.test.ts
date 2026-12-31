@@ -113,7 +113,7 @@ describe('When booting without Kafka', function () {
 
   const LISTENING_LOG: string = 'Server listening on port: 4500';
   const POLLING_OFF_LOG: string =
-    'Polling for runs disabled (RUNNER_STATION_CONSUMER_ENABLED=false)';
+    'Polling disabled (RUNNER_STATION_CONSUMER_ENABLED=false): no run is started, stopped or reported';
 
   // NOTE: index.ts boots on import, so its modules are reset before each boot.
   async function boot(): Promise<void> {
@@ -160,7 +160,7 @@ describe('When booting without Kafka', function () {
   it('should not poll when the station consumer is off', async function () {
     env.RUNNER_STATION_CONSUMER_ENABLED = false;
     await boot();
-    await vi.waitFor(() => expect(logger.info).toHaveBeenCalledWith(POLLING_OFF_LOG));
+    await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledWith(POLLING_OFF_LOG));
 
     expect(create.poller).not.toHaveBeenCalled();
     expect(create.command).not.toHaveBeenCalled();
@@ -186,6 +186,10 @@ describe('When booting without Kafka', function () {
         forgeApiUrl: 'http://forge:3000',
         maxWorkers: 1,
       });
+
+      expect(create.flow).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ jobCreator: options.workers, jobs: options.workers }),
+      );
 
       expect(docker.verifyAccess).toHaveBeenCalledBefore(docker.run);
       expect(docker.run).toHaveBeenCalledTimes(1);

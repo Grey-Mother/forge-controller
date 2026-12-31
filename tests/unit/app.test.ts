@@ -1,8 +1,8 @@
 import { K8sRouterDeps } from '../../src/servers/k8s/k8s.routes';
+import axios, { AxiosResponse } from 'axios';
 import { createServer, Server } from 'http';
 import { AddressInfo } from 'net';
 import { vi } from 'vitest';
-import axios from 'axios';
 import Koa from 'koa';
 
 const { env, logger } = vi.hoisted(() => ({
@@ -28,21 +28,29 @@ describe('The debug routes', function () {
   const NO_EFFECT: string =
     'ENABLE_DEBUG_ROUTES=true has no effect with Docker: /v1/k8s is not mounted';
 
+  interface Reply {
+    status: number;
+    body: unknown;
+  }
+
   let server: Server;
 
-  async function status(k8s?: K8sRouterDeps): Promise<number> {
+  async function runningCount(k8s?: K8sRouterDeps): Promise<Reply> {
     const { createApplication }: AppModule = await vi.importActual('../../src/app');
     const app: Koa = await createApplication(k8s);
 
     server = createServer((req, res) => void app.callback()(req, res));
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 
-    const { port } = server.address() as AddressInfo;
-    const response = await axios.get(`http://127.0.0.1:${port}/v1/k8s/running-count`, {
-      validateStatus: () => true,
-    });
+    const { port }: AddressInfo = server.address() as AddressInfo;
+    const { status, data: body }: AxiosResponse = await axios.get(
+      `http://127.0.0.1:${port}/v1/k8s/running-count`,
+      {
+        validateStatus: () => true,
+      },
+    );
 
-    return response.status;
+    return { status, body };
   }
 
   beforeEach(function () {
@@ -56,12 +64,15 @@ describe('The debug routes', function () {
   it('should be mounted with Kubernetes', async function () {
     const k8s = { jobs: { countRunning: async () => 2 } } as unknown as K8sRouterDeps;
 
-    await expect(status(k8s)).resolves.toBe(200);
+    await expect(runningCount(k8s)).resolves.toEqual({ status: 200, body: { running: 2 } });
     expect(logger.warn).not.toHaveBeenCalledWith(NO_EFFECT);
   });
 
   it('should be missing with Docker, with a warning', async function () {
-    await expect(status()).resolves.toBe(404);
+    await expect(runningCount()).resolves.toEqual({
+      status: 404,
+      body: { description: "The requested endpoint 'GET /v1/k8s/running-count' does not exist" },
+    });
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith(NO_EFFECT);
   });
 });

@@ -1,5 +1,5 @@
-import { StationRequested } from '../../src/runner/station.message';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
+import { StationRequested } from '../../src/runner/station.message';
 import { AddressInfo } from 'net';
 
 export interface ForgeRun {
@@ -17,6 +17,30 @@ interface Answer {
 
 const OPEN: string[] = ['requested', 'running'];
 
+function isRunList({ pathname }: URL): boolean {
+  const matches: boolean = pathname === '/v1/controller/runs';
+
+  return matches;
+}
+
+function isGet(method: string | undefined): boolean {
+  const matches: boolean = method === 'GET';
+
+  return matches;
+}
+
+function isPost(method: string | undefined): boolean {
+  const matches: boolean = method === 'POST';
+
+  return matches;
+}
+
+function isRequested({ status }: ForgeRun): boolean {
+  const matches: boolean = status === 'requested';
+
+  return matches;
+}
+
 // NOTE: the routes of forge that a polling controller and an agent use, with their rules.
 export class FakeForge {
   readonly token: string = 'controller-token';
@@ -26,7 +50,7 @@ export class FakeForge {
   async listen(): Promise<number> {
     await new Promise<void>((resolve) => this.server.listen(0, '0.0.0.0', resolve));
 
-    const { port } = this.server.address() as AddressInfo;
+    const { port }: AddressInfo = this.server.address() as AddressInfo;
 
     return port;
   }
@@ -55,19 +79,26 @@ export class FakeForge {
   }
 
   private handle({ method, headers }: IncomingMessage, url: URL, body: object): Answer {
-    if (url.pathname === '/v1/controller/runs') {
+    if (isRunList(url)) {
       const allowed: boolean = headers.authorization === `Bearer ${this.token}`;
 
-      return allowed ? this.controllerRuns(url) : { status: 401, body: {} };
+      const list: Answer = allowed ? this.controllerRuns(url) : { status: 401, body: {} };
+
+      return list;
     }
 
     const parts: string[] = url.pathname.split('/');
     const run: ForgeRun | undefined = this.runs.get(parts.at(-1)!);
 
-    if (method === 'GET') return this.ticket(parts.at(-1)!);
+    if (isGet(method)) {
+      const ticket: Answer = this.ticket(parts.at(-1)!);
+
+      return ticket;
+    }
+
     if (!run) return { status: 404, body: { description: 'No such run' } };
 
-    if (method === 'POST') run.starts.push(body);
+    if (isPost(method)) run.starts.push(body);
     else if (OPEN.includes(run.status)) Object.assign(run, body);
 
     return { status: 200, body: {} };
@@ -76,7 +107,7 @@ export class FakeForge {
   private controllerRuns({ searchParams }: URL): Answer {
     const sent: string[] = (searchParams.get('running') ?? '').split(',').filter(Boolean);
     const requested: StationRequested[] = [...this.runs.values()]
-      .filter(({ status }) => status === 'requested')
+      .filter(isRequested)
       .map(({ request }) => request);
 
     const ended: string[] = sent.filter((id) => !OPEN.includes(this.runs.get(id)?.status ?? ''));

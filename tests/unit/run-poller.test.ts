@@ -1,7 +1,7 @@
 import { ControllerRuns, FailedRunReport } from '../../src/integrations/forge-api/forge-api.types';
 import { ForgeApiError } from '../../src/integrations/forge-api/forge-api.client';
-import { flowFailuresCounter } from '../../src/runner/runner.metrics';
 import { messagesMalformedCounter } from '../../src/runner/runner.metrics';
+import { flowFailuresCounter } from '../../src/runner/runner.metrics';
 import { StationRequested } from '../../src/runner/station.message';
 import { createStationFlow } from '../../src/runner/station.flow';
 import { StationJobResult } from '../../src/runner/runner.types';
@@ -101,7 +101,9 @@ describe('RunPoller', function () {
     const countRunning = async (): Promise<number> => {
       calls.push('capacity');
 
-      return [...runs.values()].filter(({ running }) => running).length;
+      const { length: count }: WorkerRun[] = [...runs.values()].filter(({ running }) => running);
+
+      return count;
     };
 
     const flow: StationFlow = createStationFlow({
@@ -192,6 +194,7 @@ describe('RunPoller', function () {
 
       return { name: runId, created: true };
     });
+
     getControllerRuns = vi.fn(async () => answer);
     reportRunFailed = vi.fn(async () => {});
     getBudget = vi.fn(async () => {

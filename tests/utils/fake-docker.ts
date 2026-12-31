@@ -21,9 +21,88 @@ export interface FakeAnswer {
   body?: unknown;
 }
 
+interface VolumeBody {
+  Name: string;
+  Labels: Record<string, string>;
+}
+
 type Answer = FakeAnswer | undefined;
 
 const NEVER: Date = new Date('0001-01-01T00:00:00Z');
+
+function isPing(call: string): boolean {
+  const matches: boolean = call === 'GET /_ping';
+
+  return matches;
+}
+
+function isPull(call: string): boolean {
+  const matches: boolean = call === 'POST /images/create';
+
+  return matches;
+}
+
+function isVolumeList(call: string): boolean {
+  const matches: boolean = call === 'GET /volumes';
+
+  return matches;
+}
+
+function isVolumeCreate(call: string): boolean {
+  const matches: boolean = call === 'POST /volumes/create';
+
+  return matches;
+}
+
+function isContainerList(call: string): boolean {
+  const matches: boolean = call === 'GET /containers/json';
+
+  return matches;
+}
+
+function isContainerCreate(call: string): boolean {
+  const matches: boolean = call === 'POST /containers/create';
+
+  return matches;
+}
+
+function isInspect(action: string): boolean {
+  const matches: boolean = action === 'json';
+
+  return matches;
+}
+
+function isWait(action: string): boolean {
+  const matches: boolean = action === 'wait';
+
+  return matches;
+}
+
+function isStart(action: string): boolean {
+  const matches: boolean = action === 'start';
+
+  return matches;
+}
+
+function isRunning(state: ContainerState): boolean {
+  const matches: boolean = state === 'running';
+
+  return matches;
+}
+
+function isString(value: unknown): value is string {
+  const matches: boolean = typeof value === 'string';
+
+  return matches;
+}
+
+function known(names: Set<string>, name: string): FakeAnswer {
+  const answer: FakeAnswer = names.has(name)
+    ? { status: 200, body: {} }
+    : { status: 404, body: { message: `${name} not found` } };
+
+  return answer;
+}
 
 // NOTE: a Docker daemon with state, on a Unix socket, so the real client is tested with it.
 export class FakeDocker {
@@ -80,17 +159,21 @@ export class FakeDocker {
       own ?? this.handle(call, url.searchParams, text ? JSON.parse(text) : {});
 
     res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(typeof body === 'string' ? body : JSON.stringify(body));
+    res.end(isString(body) ? body : JSON.stringify(body));
   }
 
   private handle(call: string, query: URLSearchParams, body: ContainerBody): FakeAnswer {
-    if (call === 'GET /_ping') return { status: 200, body: 'OK' };
-    if (call.startsWith('GET /networks/')) return this.known(this.networks, call.slice(14));
+    if (isPing(call)) return { status: 200, body: 'OK' };
 
-    if (call.startsWith('GET /images/'))
-      return this.known(this.images, call.slice(12).replace('/json', ''));
+    const name: string = call.replace(/^GET \/(networks|images)\/|\/json$/g, '');
 
-    if (call === 'POST /images/create') {
+    const network: FakeAnswer = known(this.networks, name);
+    const image: FakeAnswer = known(this.images, name);
+
+    if (call.startsWith('GET /networks/')) return network;
+    if (call.startsWith('GET /images/')) return image;
+
+    if (isPull(call)) {
       this.images.add(query.get('fromImage')!);
 
       return { status: 200, body: this.pull.join('\r\n') };
@@ -103,14 +186,6 @@ export class FakeDocker {
     return answer;
   }
 
-  private known(names: Set<string>, name: string): FakeAnswer {
-    const answer: FakeAnswer = names.has(name)
-      ? { status: 200, body: {} }
-      : { status: 404, body: { message: `${name} not found` } };
-
-    return answer;
-  }
-
   private matches(query: URLSearchParams, labels: Record<string, string>): boolean {
     const { label }: { label: string[] } = JSON.parse(query.get('filters')!);
     const own: string[] = Object.entries(labels).map(([key, value]) => `${key}=${value}`);
@@ -119,8 +194,8 @@ export class FakeDocker {
     return matches;
   }
 
-  private handleVolume(call: string, query: URLSearchParams, body: unknown): FakeAnswer {
-    if (call === 'GET /volumes') {
+  private handleVolume(call: string, query: URLSearchParams, body: object): FakeAnswer {
+    if (isVolumeList(call)) {
       const volumes: object[] = [...this.volumes]
         .filter(([, labels]) => this.matches(query, labels))
         .map(([Name, Labels]) => ({ Name, Labels }));
@@ -128,8 +203,8 @@ export class FakeDocker {
       return { status: 200, body: { Volumes: volumes.length ? volumes : null } };
     }
 
-    if (call === 'POST /volumes/create') {
-      const { Name, Labels } = body as { Name: string; Labels: Record<string, string> };
+    if (isVolumeCreate(call)) {
+      const { Name, Labels }: VolumeBody = body as VolumeBody;
 
       this.volumes.set(Name, Labels);
 
@@ -142,7 +217,7 @@ export class FakeDocker {
   }
 
   private handleContainer(call: string, query: URLSearchParams, body: ContainerBody): FakeAnswer {
-    if (call === 'GET /containers/json') {
+    if (isContainerList(call)) {
       const found: object[] = [...this.containers.values()]
         .filter(({ body: { Labels } }) => this.matches(query, Labels))
         .map(({ id: Id }) => ({ Id }));
@@ -150,9 +225,13 @@ export class FakeDocker {
       return { status: 200, body: found };
     }
 
-    if (call === 'POST /containers/create') return this.create(query.get('name')!, body);
+    if (isContainerCreate(call)) {
+      const created: FakeAnswer = this.create(query.get('name')!, body);
 
-    const [, , key, action] = call.split(' ')[1].split('/').concat('');
+      return created;
+    }
+
+    const [, , key, action]: string[] = call.split(' ')[1].split('/').concat('');
     const container: FakeContainer | undefined = [...this.containers.values()].find(
       ({ id, name }) => id === key || name === key,
     );
@@ -165,7 +244,9 @@ export class FakeDocker {
       return { status: 204 };
     }
 
-    return this.act(container, action);
+    const answer: FakeAnswer = this.act(container, action);
+
+    return answer;
   }
 
   private create(name: string, body: ContainerBody): FakeAnswer {
@@ -190,7 +271,7 @@ export class FakeDocker {
   private act(container: FakeContainer, action: string): FakeAnswer {
     const { name, body, state, exitCode, oomKilled, created, finished }: FakeContainer = container;
 
-    if (action === 'json') {
+    if (isInspect(action)) {
       const details: object = {
         Name: `/${name}`,
         Created: created.toISOString(),
@@ -206,21 +287,21 @@ export class FakeDocker {
       return { status: 200, body: details };
     }
 
-    if (action === 'wait') {
+    if (isWait(action)) {
       this.exit(name, this.chownExitCode);
 
       return { status: 200, body: { StatusCode: this.chownExitCode } };
     }
 
-    if (action === 'start') {
-      if (state === 'running') return { status: 304 };
+    if (isStart(action)) {
+      if (isRunning(state)) return { status: 304 };
 
       container.state = 'running';
 
       return { status: 204 };
     }
 
-    if (state !== 'running') return { status: 304 };
+    if (!isRunning(state)) return { status: 304 };
 
     this.exit(name, 137);
 

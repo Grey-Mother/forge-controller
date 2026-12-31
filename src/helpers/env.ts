@@ -42,13 +42,15 @@ function requiredUnless<T>(unused: boolean, value: T): { default?: T } {
 }
 
 function kafka<T>(value: T): { default?: T } {
-  const spec: { default?: T } = requiredUnless(isPolling(), value);
+  const polling: boolean = isPolling();
+  const spec: { default?: T } = requiredUnless(polling, value);
 
   return spec;
 }
 
 function k8s<T>(value: T): { default?: T } {
-  const spec: { default?: T } = requiredUnless(isDocker(), value);
+  const docker: boolean = isDocker();
+  const spec: { default?: T } = requiredUnless(docker, value);
 
   return spec;
 }

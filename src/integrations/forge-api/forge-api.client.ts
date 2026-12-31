@@ -1,10 +1,11 @@
 import { ControllerRuns, FailedRunReport, RunReportBody } from './forge-api.types';
 import { Budget, FailureLevel, Lookup, NoAnswer } from './forge-api.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
-import { AxiosRequestConfig } from 'axios';
 import { ForgeApi, Headers } from '../../helpers/constants';
+import { isSuccess } from '../../helpers/http-status';
 import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
+import { AxiosRequestConfig } from 'axios';
 import { Run } from './forge-api.types';
 
 /**
@@ -241,8 +242,7 @@ export class ForgeApiClient {
     throw new ForgeApiError('forge-api run report failed', { status, description });
   }
 
-  // NOTE: a GET, or a PATCH when there is a body. No answer (timeout, connection refused, DNS) is
-  // logged and thrown as a ForgeApiError.
+  // NOTE: a PATCH when there is a body; no answer is logged and thrown as a ForgeApiError.
   private async send(
     path: string,
     headers: Record<string, string>,
@@ -319,12 +319,6 @@ function errorDescription(body: unknown): string | undefined {
   const description: string | undefined = isString(body.description) ? body.description : undefined;
 
   return description;
-}
-
-function isSuccess(status: number): boolean {
-  const success: boolean = status >= StatusCodes.OK && status < StatusCodes.MULTIPLE_CHOICES;
-
-  return success;
 }
 
 function isServerError(status: number): boolean {

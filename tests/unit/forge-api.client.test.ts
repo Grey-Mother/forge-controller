@@ -732,6 +732,7 @@ describe('ForgeApiClient polling', function () {
         req.on('data', (chunk: Buffer) => {
           sent += chunk.toString();
         });
+
         req.on('end', () => reply(200, { id: runId, status: answer })(req, res));
       };
 

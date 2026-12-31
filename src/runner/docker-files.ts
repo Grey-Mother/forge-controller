@@ -1,13 +1,11 @@
 import { access, constants, readFile, stat } from 'fs/promises';
 import { StationRequested } from './station.message';
+import { EnvValues, RunFiles } from './runner.types';
 import { DockerEnv } from '../helpers/env.docker';
 import { DockerRun } from '../helpers/constants';
-import { RunFiles } from './runner.types';
 import { parse } from 'dotenv';
 import { join } from 'path';
 import { Stats } from 'fs';
-
-type EnvValues = Record<string, string>;
 
 function isMissing(err: unknown): boolean {
   const { code }: { code?: string } = Object(err);
@@ -63,34 +61,20 @@ function assertListed({ DOCKER_GITHUB_ORGANIZATIONS: logins }: DockerEnv, login:
     throw new Error(`Organization '${login}' is not in DOCKER_GITHUB_ORGANIZATIONS`);
 }
 
-async function oneOrganizationFiles(folder: string, agentType: string): Promise<RunFiles> {
-  const context: string | undefined = await folderIfPresent(join(folder, 'org-context'));
-  const config: string | undefined = await folderIfPresent(join(folder, `agent-${agentType}`));
-  const everyRunEnv: EnvValues = await envIfPresent(join(folder, 'agent-env'));
-
-  return {
-    githubApp: join(folder, 'github-app'),
-    organizationEnv: {},
-    everyRunEnv,
-    ...(context && { context }),
-    ...(config && { config }),
-  };
-}
-
-async function organizationFiles(
-  folder: string,
-  agentType: string,
-  login: string,
-): Promise<RunFiles> {
-  const contextPath: string = join(folder, `org-context-${login}`);
-  const configPath: string = join(folder, `agent-${agentType}.${login}`);
+async function runFiles(folder: string, agentType: string, login?: string): Promise<RunFiles> {
+  const ofOrganization: string = login ? `-${login}` : '';
+  const ofType: string = login ? `${agentType}.${login}` : agentType;
+  const contextPath: string = join(folder, `org-context${ofOrganization}`);
+  const configPath: string = join(folder, `agent-${ofType}`);
+  const everyRunPath: string = join(folder, 'agent-env');
+  const organizationPath: string = join(folder, `agent-env${ofOrganization}`);
   const context: string | undefined = await folderIfPresent(contextPath);
   const config: string | undefined = await folderIfPresent(configPath);
-  const everyRunEnv: EnvValues = await envIfPresent(join(folder, 'agent-env'));
-  const organizationEnv: EnvValues = await envIfPresent(join(folder, `agent-env-${login}`));
+  const everyRunEnv: EnvValues = await envIfPresent(everyRunPath);
+  const organizationEnv: EnvValues = login ? await envIfPresent(organizationPath) : {};
 
   return {
-    githubApp: join(folder, `github-app-${login}`),
+    githubApp: join(folder, `github-app${ofOrganization}`),
     organizationEnv,
     everyRunEnv,
     ...(context && { context }),
@@ -106,7 +90,7 @@ export async function readRunFiles(
   const { DOCKER_FILES_DIR: folder, DOCKER_GITHUB_ORGANIZATIONS: logins }: DockerEnv = docker;
 
   if (!logins.length) {
-    const only: RunFiles = await oneOrganizationFiles(folder, agentType);
+    const only: RunFiles = await runFiles(folder, agentType);
 
     return only;
   }
@@ -115,7 +99,7 @@ export async function readRunFiles(
 
   assertListed(docker, login);
 
-  const files: RunFiles = await organizationFiles(folder, agentType, login);
+  const files: RunFiles = await runFiles(folder, agentType, login);
 
   return files;
 }

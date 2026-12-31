@@ -459,7 +459,8 @@ only record, so a restarted controller goes on with the runs it finds, and agent
 it is away.
 
 Every 2 seconds the controller starts the agent of a run whose `prepare` succeeded, stops a run older
-than `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS`, and removes what a crash left half made. A finished run
+than `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS`, and removes what a crash left half made. Do not prune the containers with
+the label `forge.owner`: a finished run is then forgotten without a report. A finished run
 frees its slot at once, but its containers and volumes stay until forge lists it as ended.
 
 Limits:

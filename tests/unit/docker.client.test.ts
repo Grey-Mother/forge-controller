@@ -1,9 +1,9 @@
 import { DockerClient, DockerError } from '../../src/integrations/docker/docker.client';
 import { ContainerBody } from '../../src/integrations/docker/docker.types';
+import { FakeContainer, FakeDocker } from '../utils/fake-docker';
 import { ConflictError } from '../../src/helpers/errors';
-import { FakeDocker } from '../utils/fake-docker';
+import { MockInstance, vi } from 'vitest';
 import { randomUUID } from 'crypto';
-import { vi } from 'vitest';
 
 describe('DockerClient', function () {
   const IMAGE: string = 'ghcr.io/grey-mother/agent:v1';
@@ -79,7 +79,7 @@ describe('DockerClient', function () {
     await client.startContainer(name);
     docker.exit(name, 137, true);
 
-    const { created, finished } = docker.container(name);
+    const { created, finished }: FakeContainer = docker.container(name);
     const containers: unknown = await client.listContainers({ owner: 'a' });
 
     expect(containers).toEqual([
@@ -98,7 +98,7 @@ describe('DockerClient', function () {
   it('should leave out a container that goes away while it lists', async function () {
     await client.createContainer(name, body);
 
-    const { id } = docker.container(name);
+    const { id }: FakeContainer = docker.container(name);
 
     docker.intercept = (call) =>
       call === `GET /containers/${id}/json` ? { status: 404, body: {} } : undefined;
@@ -160,9 +160,11 @@ describe('DockerClient', function () {
     { label: 'a stop', ms: 45_000, act: () => client.stopContainer(name) },
     { label: 'a pull', ms: 900_000, act: () => client.pullImage(IMAGE) },
   ])('should give up on $label after $ms ms', async function ({ ms, act }) {
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+    const timeout: MockInstance = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(AbortSignal.abort());
 
-    await expect(act()).rejects.toThrow(`no answer within ${ms}ms`);
+    await expect(act()).rejects.toThrow(new RegExp(`^Docker .+ failed: no answer within ${ms}ms$`));
     expect(timeout).toHaveBeenCalledExactlyOnceWith(ms);
   });
 

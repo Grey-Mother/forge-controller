@@ -1,10 +1,11 @@
+import axios, { AxiosError, AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { ContainerBody, ContainerDetails, ContainerSummary } from './docker.types';
 import { DockerContainer, DockerVolume, VolumeList } from './docker.types';
-import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
-import { DockerCall, Labels } from './docker.types';
+import { isSuccess } from '../../helpers/http-status';
 import { ConflictError } from '../../helpers/errors';
-import { StatusCodes } from 'http-status-codes';
+import { DockerCall, Labels } from './docker.types';
 import { Docker } from '../../helpers/constants';
+import { StatusCodes } from 'http-status-codes';
 import { createInterface } from 'readline';
 import { Readable } from 'stream';
 
@@ -21,10 +22,16 @@ export class DockerError extends Error {
   }
 }
 
-function isSuccess(status: number): boolean {
-  const success: boolean = status >= 200 && status < 300;
+function isString(value: unknown): value is string {
+  const string: boolean = typeof value === 'string';
 
-  return success;
+  return string;
+}
+
+function isCancelled(err: unknown): boolean {
+  const cancelled: boolean = isAxiosError(err) && err.code === AxiosError.ERR_CANCELED;
+
+  return cancelled;
 }
 
 function isConflict(status: number): boolean {
@@ -47,16 +54,15 @@ function labelFilter(labels: Labels): string {
 }
 
 function noAnswerReason(err: unknown, timeoutMs: number): string {
-  if (isAxiosError(err) && err.code === 'ERR_CANCELED') return `no answer within ${timeoutMs}ms`;
-
-  const reason: string = err instanceof Error ? err.message : String(err);
+  const failure: string = err instanceof Error ? err.message : String(err);
+  const reason: string = isCancelled(err) ? `no answer within ${timeoutMs}ms` : failure;
 
   return reason;
 }
 
 function errorMessage(data: unknown): string {
   const { message }: { message?: unknown } = Object(data);
-  const text: string = typeof message === 'string' ? message : 'no message';
+  const text: string = isString(message) ? message : 'no message';
 
   return text;
 }
@@ -75,7 +81,7 @@ function toContainer({ Name, Created, Config, State }: ContainerDetails): Docker
   return container;
 }
 
-/** The calls of the Docker Engine API the Docker backend needs, over the daemon's Unix socket. */
+// NOTE: only the Docker Engine API calls the backend needs, so no Docker package is installed.
 export class DockerClient {
   private readonly http: AxiosInstance;
 
@@ -105,16 +111,18 @@ export class DockerClient {
     });
 
     // NOTE: only the inspect call has the exit code, the out-of-memory flag and the times.
-    const found: (DockerContainer | undefined)[] = await Promise.all(
-      data.map(({ Id }) => this.inspectContainer(Id)),
+    const inspections: Promise<DockerContainer | undefined>[] = data.map(({ Id }) =>
+      this.inspectContainer(Id),
     );
+
+    const found: (DockerContainer | undefined)[] = await Promise.all(inspections);
 
     const containers: DockerContainer[] = found.filter((container) => container !== undefined);
 
     return containers;
   }
 
-  async inspectContainer(name: string): Promise<DockerContainer | undefined> {
+  private async inspectContainer(name: string): Promise<DockerContainer | undefined> {
     const { status, data }: AxiosResponse<ContainerDetails> = await this.call({
       method: 'GET',
       path: `/containers/${name}/json`,
@@ -167,7 +175,9 @@ export class DockerClient {
       timeoutMs: Docker.STOP_TIMEOUT_MS,
     });
 
-    return data.StatusCode;
+    const { StatusCode: exitCode }: { StatusCode: number } = data;
+
+    return exitCode;
   }
 
   async removeContainer(name: string): Promise<void> {
@@ -258,8 +268,8 @@ export class DockerClient {
   }
 
   private async call(call: DockerCall): Promise<AxiosResponse> {
-    const { timeoutMs = Docker.CALL_TIMEOUT_MS, accepts = [], body }: DockerCall = call;
-    const response: AxiosResponse = await this.send(call, timeoutMs, body);
+    const { timeoutMs = Docker.CALL_TIMEOUT_MS, accepts = [] }: DockerCall = call;
+    const response: AxiosResponse = await this.send(call, timeoutMs);
     const { status, data }: AxiosResponse = response;
 
     if (isSuccess(status) || accepts.includes(status)) return response;
@@ -271,12 +281,8 @@ export class DockerClient {
     throw new DockerError(call, `${status} ${reason}`, status);
   }
 
-  private async send(
-    call: DockerCall,
-    timeoutMs: number,
-    body: object | undefined,
-  ): Promise<AxiosResponse> {
-    const { method, path, params, responseType = 'json' }: DockerCall = call;
+  private async send(call: DockerCall, timeoutMs: number): Promise<AxiosResponse> {
+    const { method, path, params, body, responseType = 'json' }: DockerCall = call;
     const signal: AbortSignal = AbortSignal.timeout(timeoutMs);
 
     try {

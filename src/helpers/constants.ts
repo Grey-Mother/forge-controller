@@ -1,3 +1,6 @@
+import type { ContainerState } from '../integrations/docker/docker.types';
+import type { RunPhase } from '../runner/runner.types';
+
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
   IDEMPOTENCY_KEY: 'idempotency-key',
@@ -136,7 +139,27 @@ export const DockerRun = {
   },
   // NOTE: what `prepare` cannot work without; checked at startup.
   GITHUB_APP_FILES: ['app-id', 'private-key.pem', 'org'],
+  MS_PER_SECOND: 1000,
   WATCH_INTERVAL_MS: 2000,
   // NOTE: after the poller (1), whose flow in progress may still be starting a run.
   SHUTDOWN_PRIORITY: 5,
 } as const;
+
+// NOTE: a Record, so a new state or phase does not compile until it is placed here.
+export const ACTIVE_STATES: Record<ContainerState, boolean> = {
+  created: false,
+  running: true,
+  paused: true,
+  restarting: true,
+  removing: false,
+  exited: false,
+  dead: false,
+};
+
+export const RUNNING_PHASES: Record<RunPhase, boolean> = {
+  half_made: false,
+  active: true,
+  ready: true,
+  overdue: true,
+  finished: false,
+};

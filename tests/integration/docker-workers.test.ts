@@ -1,12 +1,12 @@
 import { dockerSettings, filesFolder, githubApp, stationRequest } from '../utils/docker-run';
 import { ForgeApiClient } from '../../src/integrations/forge-api/forge-api.client';
 import { DockerClient } from '../../src/integrations/docker/docker.client';
+import { DockerSettings, WorkerRun } from '../../src/runner/runner.types';
 import { createStationFlow } from '../../src/runner/station.flow';
-import { DockerSettings } from '../../src/runner/runner.types';
 import { DockerWorkers } from '../../src/runner/docker-workers';
 import { StationFlow } from '../../src/runner/station.consumer';
-import { FakeForge, ForgeRun } from '../utils/fake-forge';
 import { TicketCheck } from '../../src/runner/ticket-check';
+import { FakeForge, ForgeRun } from '../utils/fake-forge';
 import { CapacityGate } from '../../src/runner/capacity';
 import { RunPoller } from '../../src/runner/run-poller';
 import { RunCheck } from '../../src/runner/run-check';
@@ -49,9 +49,9 @@ describe('Runs as real Docker containers', function () {
 
   // NOTE: the CLI builds the image and makes the network, which the controller never does itself.
   function docker(...args: string[]): string {
-    const output: string = execFileSync('docker', args, { encoding: 'utf8' });
+    const output: string = execFileSync('docker', args, { encoding: 'utf8' }).trim();
 
-    return output.trim();
+    return output;
   }
 
   function settingsOf(deadlineSeconds: number): DockerSettings {
@@ -132,7 +132,7 @@ describe('Runs as real Docker containers', function () {
     await poller.close();
     await workers.close();
 
-    const runs = await workers.listRuns();
+    const runs: WorkerRun[] = await workers.listRuns();
 
     for (const { runId } of runs) await workers.deleteRunning(runId);
   }, 60_000);

@@ -1,4 +1,11 @@
+import { BackendCreator, QueueStarter, WorkerBackend } from './runner/runner.types';
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
+import { DockerClient } from './integrations/docker/docker.client';
+import { modes, isDocker, isPolling } from './helpers/env.modes';
+import { DockerEnv, loadDockerEnv } from './helpers/env.docker';
+import { K8sRouterDeps } from './servers/k8s/k8s.routes';
+import { DockerWorkers } from './runner/docker-workers';
+import { RunPoller } from './runner/run-poller';
 import { createApplication } from './app';
 import { K8sClient } from './integrations/k8s/k8s.client';
 import { JobsRepository } from './integrations/k8s/k8s.jobs';
@@ -12,21 +19,15 @@ import { createStationFlow } from './runner/station.flow';
 import { createStationConsumer, GATEWAY_ROLE } from './runner/station.consumer';
 import { StationConsumerRole, StationConsumer } from './runner/runner.types';
 import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
-import { BackendCreator, QueueStarter, WorkerBackend } from './runner/runner.types';
 import { StationFlow, PLAN_ROLE } from './runner/station.consumer';
 import { createCommandConsumer } from './runner/command.consumer';
-import { K8sRouterDeps } from './servers/k8s/k8s.routes';
-import { modes, isDocker, isPolling } from './helpers/env.modes';
-import { DockerClient } from './integrations/docker/docker.client';
-import { DockerEnv, loadDockerEnv } from './helpers/env.docker';
-import { DockerWorkers } from './runner/docker-workers';
 import { JobCreator } from './runner/job-creator';
-import { RunPoller } from './runner/run-poller';
 import { RunCheck } from './runner/run-check';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
+import Koa from 'koa';
 
 function jobCreatorConfig(): JobCreatorConfig {
   const config: JobCreatorConfig = {
@@ -136,7 +137,9 @@ async function startKafkaConsumers(clients: Client[], backend: WorkerBackend): P
 // NOTE: no command consumer beside it: a stopped run comes back as ended in forge's answer.
 async function startPoller(clients: Client[], backend: WorkerBackend): Promise<void> {
   if (!env.RUNNER_STATION_CONSUMER_ENABLED) {
-    logger.info('Polling for runs disabled (RUNNER_STATION_CONSUMER_ENABLED=false)');
+    logger.warn(
+      'Polling disabled (RUNNER_STATION_CONSUMER_ENABLED=false): no run is started, stopped or reported',
+    );
 
     return;
   }
@@ -157,13 +160,12 @@ async function startPoller(clients: Client[], backend: WorkerBackend): Promise<v
 }
 
 async function createKubernetesBackend(clients: Client[]): Promise<WorkerBackend> {
-  // Fail fast on a missing or invalid template, or one with a placeholder nothing can fill;
-  // JobsRepository reads it again for every Job.
+  // NOTE: fails fast on a bad template; JobsRepository reads it again for every Job.
   loadJobTemplate(env.K8S_JOB_TEMPLATE_PATH);
 
   K8sClient.init();
   clients.push(K8sClient);
-  // Checked once here only; /health does not call the Kubernetes API.
+  // NOTE: checked once here only; /health does not call the Kubernetes API.
   await K8sClient.verifyAccess();
 
   const jobs: JobsRepository = new JobsRepository(
@@ -225,7 +227,7 @@ async function listen(server: Server): Promise<void> {
 async function startServer(clients: Client[]): Promise<void> {
   const createBackend: BackendCreator = isDocker() ? createDockerBackend : createKubernetesBackend;
   const backend: WorkerBackend = await createBackend(clients);
-  const app = await createApplication(backend.debug);
+  const app: Koa = await createApplication(backend.debug);
   const server: Server = http.createServer();
   const callback = app.callback();
 

@@ -1,10 +1,10 @@
-import type { StationParseFailure, StationRequested } from './station.message';
-import type { ForgeApiClient } from '../integrations/forge-api/forge-api.client';
-import type { K8sRouterDeps } from '../servers/k8s/k8s.routes';
-import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import type { ContainerBody, DockerContainer } from '../integrations/docker/docker.types';
-import type { Labels } from '../integrations/docker/docker.types';
+import type { ForgeApiClient } from '../integrations/forge-api/forge-api.client';
+import type { StationParseFailure, StationRequested } from './station.message';
+import type { Labels, Mount } from '../integrations/docker/docker.types';
+import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import type { TicketCheck, TicketRequest } from './ticket-check';
+import type { K8sRouterDeps } from '../servers/k8s/k8s.routes';
 import type { Client } from '../helpers/graceful-shutdown';
 import type { MalformedReason } from './station.message';
 import type { DockerEnv } from '../helpers/env.docker';
@@ -149,13 +149,27 @@ export type BackendCreator = (clients: Client[]) => Promise<WorkerBackend>;
 
 export type QueueStarter = (clients: Client[], backend: WorkerBackend) => Promise<void>;
 
+export type EnvValues = Record<string, string>;
+
+export type UnlabelledBody = Omit<ContainerBody, 'Labels'>;
+
+export type VolumeNames = Record<'workspace' | 'out' | 'meta' | 'githubToken', string>;
+
+// NOTE: what `prepare` and `agent` differ in.
+export interface AgentContainer {
+  command: readonly string[];
+  memoryMb: number;
+  env: EnvValues;
+  mounts: Mount[];
+}
+
 // NOTE: what the operator's files give one run: host paths to mount, and extra env for the agent.
 export interface RunFiles {
   githubApp: string;
   context?: string;
   config?: string;
-  organizationEnv: Record<string, string>;
-  everyRunEnv: Record<string, string>;
+  organizationEnv: EnvValues;
+  everyRunEnv: EnvValues;
 }
 
 export interface DockerSettings {

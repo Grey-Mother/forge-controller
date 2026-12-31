@@ -1,10 +1,10 @@
 import { dockerSettings, filesFolder, githubApp, stationRequest } from '../utils/docker-run';
+import { ContainerSpec, DockerSettings, RunSpec } from '../../src/runner/runner.types';
 import { FolderMount, Mount } from '../../src/integrations/docker/docker.types';
 import { ContainerBody } from '../../src/integrations/docker/docker.types';
 import { readRunFiles, verifyFiles } from '../../src/runner/docker-files';
-import { DockerSettings, RunSpec } from '../../src/runner/runner.types';
-import { StationRequested } from '../../src/runner/station.message';
 import { loadYaml, V1Container, V1Job } from '@kubernetes/client-node';
+import { StationRequested } from '../../src/runner/station.message';
 import { buildRunSpec } from '../../src/runner/docker-spec';
 import { chmodSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
@@ -58,7 +58,7 @@ describe('The containers of a Docker run', function () {
 
   function envOf({ Env }: ContainerBody): Record<string, string> {
     const pairs: [string, string][] = Env.map((line) => {
-      const [name] = line.split('=', 1);
+      const [name]: string[] = line.split('=', 1);
 
       return [name, line.slice(name.length + 1)];
     });
@@ -108,10 +108,10 @@ describe('The containers of a Docker run', function () {
       // NOTE: the agent chart sets LLM_API too; the template's copy here is older.
       { role: 'agent' as const, job: containers[0], memory: 6144, newer: ['LLM_API'] },
     ])('should give $role the same env, mounts, command and memory', async function (row) {
-      const { role, job, memory, newer } = row;
+      const { role, job, memory, newer }: typeof row = row;
       const settings: DockerSettings = dockerSettings({ DOCKER_FILES_DIR: folder });
-      const { [role]: container } = (await specOf(settings)).containers;
-      const { body } = container;
+      const { containers: made }: RunSpec = await specOf(settings);
+      const { body }: ContainerSpec = made[role];
       const names: string[] = job.env!.map(({ name }) => name);
       const mounts: [string, boolean][] = job
         .volumeMounts!.filter(({ mountPath }) => mountPath !== '/input')
@@ -162,7 +162,7 @@ describe('The containers of a Docker run', function () {
 
   it('should give the volumes to the agent user with a container that can do nothing else', async function () {
     const spec: RunSpec = await specOf(dockerSettings({ DOCKER_FILES_DIR: folder }));
-    const { body } = spec.containers.volumes;
+    const { body }: ContainerSpec = spec.containers.volumes;
 
     expect(body).toMatchObject({
       User: '0:0',
@@ -183,7 +183,8 @@ describe('The containers of a Docker run', function () {
       LLM_MODEL_OPTIONS: '{}',
     });
 
-    const { prepare, agent } = (await specOf(settings)).containers;
+    const { containers }: RunSpec = await specOf(settings);
+    const { prepare, agent }: RunSpec['containers'] = containers;
     const common: Record<string, string> = {
       AGENT_TYPE: 'code',
       RUN_ID: request.run_id,
@@ -209,11 +210,33 @@ describe('The containers of a Docker run', function () {
     });
   });
 
+  it('should read only the env file of every run with one organization', async function () {
+    useFiles({
+      ...githubApp(),
+      'agent-env': 'TOKEN=every-run\nLLM_MODEL=every-run',
+      'agent-env-org-a': 'ONLY_A=1',
+    });
+
+    const settings: DockerSettings = dockerSettings({
+      DOCKER_FILES_DIR: folder,
+      LLM_MODEL: 'model',
+    });
+
+    const { containers }: RunSpec = await specOf(settings);
+    const { prepare, agent }: RunSpec['containers'] = containers;
+
+    expect(envOf(agent.body)).toMatchObject({ TOKEN: 'every-run', LLM_MODEL: 'every-run' });
+    expect(envOf(agent.body)).not.toHaveProperty('ONLY_A');
+    expect(envOf(prepare.body)).not.toHaveProperty('TOKEN');
+    expect(envOf(prepare.body)).not.toHaveProperty('ONLY_A');
+  });
+
   it('should leave out optional folders that are not there', async function () {
     useFiles(githubApp());
 
     const settings: DockerSettings = dockerSettings({ DOCKER_FILES_DIR: folder });
-    const { prepare, agent } = (await specOf(settings)).containers;
+    const { containers }: RunSpec = await specOf(settings);
+    const { prepare, agent }: RunSpec['containers'] = containers;
 
     expect(hostPaths(prepare.body)).toEqual([join(folder, 'github-app')]);
     expect(hostPaths(agent.body)).toEqual([]);
@@ -236,7 +259,7 @@ describe('The containers of a Docker run', function () {
 
     it('should hold only the files and values of its own organization', async function () {
       const spec: RunSpec = await specOf(several());
-      const { prepare, agent } = spec.containers;
+      const { prepare, agent }: RunSpec['containers'] = spec.containers;
       const text: string = JSON.stringify(spec);
 
       expect(hostPaths(prepare.body)).toEqual([
@@ -253,7 +276,8 @@ describe('The containers of a Docker run', function () {
     });
 
     it('should let the controller win over the organization, and every-run over both', async function () {
-      const { prepare, agent } = (await specOf(several())).containers;
+      const { containers }: RunSpec = await specOf(several());
+      const { prepare, agent }: RunSpec['containers'] = containers;
 
       expect(envOf(agent.body)).toMatchObject({
         TOKEN: 'value-of-a',
@@ -274,7 +298,8 @@ describe('The containers of a Docker run', function () {
     });
 
     it('should never mount the socket, the whole folder or the App key where it must not', async function () {
-      const { volumes, prepare, agent } = (await specOf(several())).containers;
+      const { containers }: RunSpec = await specOf(several());
+      const { volumes, prepare, agent }: RunSpec['containers'] = containers;
       const paths: string[] = [volumes, prepare, agent].flatMap(({ body }) => hostPaths(body));
 
       expect(paths).not.toContain(folder);
@@ -289,7 +314,7 @@ describe('The containers of a Docker run', function () {
     });
 
     it('should pass when every GitHub App file is readable', async function () {
-      const { docker } = dockerSettings({ DOCKER_FILES_DIR: folder });
+      const { docker }: DockerSettings = dockerSettings({ DOCKER_FILES_DIR: folder });
 
       await expect(verifyFiles(docker)).resolves.toBeUndefined();
     });
@@ -299,7 +324,7 @@ describe('The containers of a Docker run', function () {
       async function ({ userId }) {
         vi.spyOn(process, 'getuid').mockReturnValue(userId);
 
-        const { docker } = dockerSettings({ DOCKER_FILES_DIR: folder });
+        const { docker }: DockerSettings = dockerSettings({ DOCKER_FILES_DIR: folder });
 
         await expect(verifyFiles(docker)).rejects.toThrow(
           `With RUNNER_BACKEND=docker the controller must run as user 1000, not ${userId}`,
@@ -322,7 +347,7 @@ describe('The containers of a Docker run', function () {
 
       chmodSync(path, 0o000);
 
-      const { docker } = dockerSettings({ DOCKER_FILES_DIR: folder });
+      const { docker }: DockerSettings = dockerSettings({ DOCKER_FILES_DIR: folder });
 
       await expect(verifyFiles(docker)).rejects.toThrow(`User 1000 cannot read '${path}'`);
     });

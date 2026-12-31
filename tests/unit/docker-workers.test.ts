@@ -2,8 +2,8 @@ import { dockerSettings, filesFolder, githubApp, stationRequest } from '../utils
 import { StationJobResult, WorkerRun } from '../../src/runner/runner.types';
 import { DockerClient } from '../../src/integrations/docker/docker.client';
 import { StationRequested } from '../../src/runner/station.message';
-import { DockerSettings } from '../../src/runner/runner.types';
 import { DockerWorkers } from '../../src/runner/docker-workers';
+import { DockerSettings } from '../../src/runner/runner.types';
 import { FakeAnswer, FakeDocker } from '../utils/fake-docker';
 import { Sleep } from '../../src/runner/sleep';
 import { randomUUID } from 'crypto';
@@ -20,6 +20,8 @@ vi.mock('../../src/helpers/logger', () => ({ logger }));
 describe('DockerWorkers', function () {
   const DEADLINE_SECONDS: number = 3300;
   const DEADLINE_REASON: string = 'The run passed its deadline of 3300 seconds';
+  const NOT_STARTED_REASON: string =
+    'The agent container was not started within the deadline of 3300 seconds';
   const ENDED: string = 'container ended without reporting: exit code';
   const FINISHED_LOG: string = 'Run finished';
 
@@ -133,13 +135,17 @@ describe('DockerWorkers', function () {
     it('should reject a network that does not exist', async function () {
       docker.networks.clear();
 
-      await expect(workers.verifyAccess()).rejects.toThrow('forge not found');
+      await expect(workers.verifyAccess()).rejects.toMatchObject({
+        message: 'Docker GET /networks/forge failed: 404 forge not found',
+      });
     });
 
     it('should reject files that are not there', async function () {
       rmSync(folder, { recursive: true });
 
-      await expect(workers.verifyAccess()).rejects.toThrow('User 1000 cannot read');
+      await expect(workers.verifyAccess()).rejects.toMatchObject({
+        message: `User 1000 cannot read '${folder}/github-app/app-id'`,
+      });
     });
   });
 
@@ -183,7 +189,9 @@ describe('DockerWorkers', function () {
       docker.intercept = (call) =>
         call === 'POST /images/create' ? { status: 200, body: '{"error":"denied"}' } : undefined;
 
-      await expect(workers.createForStation(request)).rejects.toThrow('agent:v1: denied');
+      await expect(workers.createForStation(request)).rejects.toMatchObject({
+        message: 'Docker POST /images/create failed: agent:v1: denied',
+      });
       expectNothingLeft();
     });
 
@@ -196,18 +204,26 @@ describe('DockerWorkers', function () {
         workers.createForStation({ ...request, run_id: request.run_id.toUpperCase() }),
       ]);
 
-      expect(results.map(({ created }) => created)).toEqual([true, false]);
+      const created: boolean[] = results.map((result) => result.created);
+
+      // NOTE: which start gets the lock first is not fixed.
+      expect(created.toSorted()).toEqual([false, true]);
       expect(docker.containers.size).toBe(2);
     });
 
     it('should make one run when two starts see one free slot', async function () {
-      const results = await Promise.allSettled([
+      const results: PromiseSettledResult<StationJobResult>[] = await Promise.allSettled([
         workers.createForStation(request),
         workers.createForStation(stationRequest()),
       ]);
 
-      expect(results[0]).toMatchObject({ status: 'fulfilled' });
-      expect(results[1]).toMatchObject({
+      // NOTE: which start gets the lock first is not fixed.
+      const [first, second]: PromiseSettledResult<StationJobResult>[] = results.toSorted((a, b) =>
+        a.status.localeCompare(b.status),
+      );
+
+      expect(first).toMatchObject({ status: 'fulfilled', value: { created: true } });
+      expect(second).toMatchObject({
         status: 'rejected',
         reason: { message: 'No free worker: 1 of 1 are running' },
       });
@@ -232,9 +248,13 @@ describe('DockerWorkers', function () {
       },
       { step: 'the start of prepare', call: () => `POST /containers/${prepare}/start` },
     ])('should leave nothing behind when $step fails', async function ({ call }) {
-      failOnce(call());
+      const failing: string = call();
 
-      await expect(workers.createForStation(request)).rejects.toThrow('500 broken');
+      failOnce(failing);
+
+      await expect(workers.createForStation(request)).rejects.toMatchObject({
+        message: `Docker ${failing} failed: 500 broken`,
+      });
       expectNothingLeft();
     });
 
@@ -252,7 +272,9 @@ describe('DockerWorkers', function () {
         return creates > before ? { status: 500, body: { message: 'broken' } } : undefined;
       };
 
-      await expect(workers.createForStation(request)).rejects.toThrow('500 broken');
+      await expect(workers.createForStation(request)).rejects.toMatchObject({
+        message: 'Docker POST /containers/create failed: 500 broken',
+      });
       expectNothingLeft();
     });
 
@@ -266,13 +288,34 @@ describe('DockerWorkers', function () {
       expectNothingLeft();
     });
 
+    it('should keep the watch away from a run that is still being made', async function () {
+      const start: Promise<StationJobResult> = workers.createForStation(request);
+
+      // NOTE: from here the start holds the lock.
+      await vi.waitFor(() => expect(docker.calls).toContain('POST /volumes/create'), {
+        interval: 1,
+      });
+
+      await check();
+
+      const { created }: StationJobResult = await start;
+      const deletes: string[] = changes().filter((call) => call.startsWith('DELETE'));
+
+      expect(created).toBe(true);
+      expect(deletes).toEqual([`DELETE /containers/forge-${request.run_id}-volumes`]);
+      expect(docker.containers.size).toBe(2);
+      expect(docker.volumes.size).toBe(4);
+    });
+
     it('should throw the error of the start when the removal fails too', async function () {
       docker.intercept = (call) =>
         call.includes(prepare) && !call.startsWith('GET')
           ? { status: 500, body: { message: call } }
           : undefined;
 
-      await expect(workers.createForStation(request)).rejects.toThrow('/start');
+      await expect(workers.createForStation(request)).rejects.toMatchObject({
+        message: `Docker POST /containers/${prepare}/start failed: 500 POST /containers/${prepare}/start`,
+      });
       expect(logger.error).toHaveBeenCalledExactlyOnceWith(
         { runId: request.run_id, err: expect.any(Error) },
         'Could not remove a failed start; the watch tries again',
@@ -327,6 +370,27 @@ describe('DockerWorkers', function () {
       docker.containers.delete(gone);
       await check();
       expectNothingLeft();
+    });
+
+    it('should leave a running agent alone when its prepare was pruned', async function () {
+      docker.exit(prepare, 0);
+      await check();
+      docker.containers.delete(prepare);
+      docker.calls = [];
+      await check();
+
+      expect(changes()).toEqual([]);
+      await expect(workers.listRuns()).resolves.toEqual([{ runId: request.run_id, running: true }]);
+
+      docker.exit(agent, 3);
+
+      await expect(workers.listRuns()).resolves.toEqual([
+        {
+          runId: request.run_id,
+          running: false,
+          failure: { ticketId: request.ticket_id, reason: `The agent ${ENDED} 3` },
+        },
+      ]);
     });
 
     it('should remove volumes whose run has no container, and no others', async function () {
@@ -384,7 +448,7 @@ describe('DockerWorkers', function () {
       const [run]: WorkerRun[] = await workers.listRuns();
 
       expect(changes()).toEqual([]);
-      expect(run.failure?.reason).toBe(DEADLINE_REASON);
+      expect(run.failure?.reason).toBe(NOT_STARTED_REASON);
     });
 
     it.each([
@@ -452,6 +516,24 @@ describe('DockerWorkers', function () {
       await check();
 
       expect(docker.container(agent).state).toBe('running');
+    });
+
+    it('should go on with the other runs when one fails', async function () {
+      const other: StationRequested = stationRequest();
+      const otherAgent: string = `forge-${other.run_id}-agent`;
+
+      settings = { ...settings, maxWorkers: 2 };
+      workers = build();
+      await workers.createForStation(other);
+      docker.exit(prepare, 0);
+      docker.exit(`forge-${other.run_id}-prepare`, 0);
+      docker.volumes.set('loose', { 'forge.owner': 'forge', 'forge.run-id': randomUUID() });
+      failOnce(`POST /containers/${agent}/start`);
+      await check();
+
+      expect(docker.container(agent).state).toBe('created');
+      expect(docker.container(otherAgent).state).toBe('running');
+      expect(docker.volumes.has('loose')).toBe(false);
     });
 
     it('should go on when Docker did not answer a check', async function () {

@@ -1,6 +1,6 @@
+import { isPositive, nonEmptyStr, positiveInt } from './env.validators';
 import { cleanEnv, makeValidator, str, BaseValidator } from 'envalid';
 import { isGithubOrg } from '../integrations/k8s/k8s.template';
-import { nonEmptyStr, positiveInt } from './env.validators';
 import { DockerRun } from './constants';
 import { isAbsolute } from 'path';
 
@@ -42,7 +42,7 @@ function secondsBelow(deadlineSeconds: number): BaseValidator<number> {
   const validator: BaseValidator<number> = makeValidator<number>((input: string): number => {
     const seconds: number = Number(input);
 
-    if (!Number.isInteger(seconds) || seconds < 1 || seconds >= deadlineSeconds)
+    if (!Number.isInteger(seconds) || !isPositive(seconds) || seconds >= deadlineSeconds)
       throw new Error(
         `Expected whole seconds below RUNNER_JOB_ACTIVE_DEADLINE_SECONDS (${deadlineSeconds}), got "${input}"`,
       );
@@ -74,16 +74,18 @@ export interface DockerEnv {
   LLM_MODEL_OPTIONS: string;
 }
 
+// NOTE: the default is given as input, since envalid does not check a default against the deadline.
+function dockerInput(): NodeJS.ProcessEnv {
+  const { AGENT_TIMEOUT = DockerRun.AGENT_TIMEOUT_DEFAULT }: NodeJS.ProcessEnv = process.env;
+
+  return { ...process.env, AGENT_TIMEOUT };
+}
+
 // NOTE: read only with RUNNER_BACKEND=docker, so no other install needs these.
 export function loadDockerEnv(deadlineSeconds: number): DockerEnv {
   const agentTimeout: BaseValidator<number> = secondsBelow(deadlineSeconds);
 
-  // NOTE: given as input, since envalid does not check a default against the deadline.
-  const input: NodeJS.ProcessEnv = {
-    ...process.env,
-    AGENT_TIMEOUT: process.env.AGENT_TIMEOUT ?? DockerRun.AGENT_TIMEOUT_DEFAULT,
-  };
-
+  const input: NodeJS.ProcessEnv = dockerInput();
   const docker: DockerEnv = cleanEnv(input, {
     AGENT_IMAGE: taggedImage(),
     DOCKER_NETWORK: nonEmptyStr(),

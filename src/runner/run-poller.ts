@@ -120,7 +120,9 @@ export class RunPoller implements StationConsumer {
   }
 
   async close(): Promise<void> {
-    this.stopping.abort(new Error('controller is shutting down'));
+    const reason: Error = new Error('controller is shutting down');
+
+    this.stopping.abort(reason);
     await this.polling;
 
     for (const lane of this.lanes) await lane.idle();
@@ -150,8 +152,7 @@ export class RunPoller implements StationConsumer {
     }
   }
 
-  // NOTE: the runs in progress are noted before the list, so one that finishes starting during the
-  // round is still known.
+  // NOTE: lanes are read before the list, so a run that finishes starting in between is known.
   private async round(signal: AbortSignal): Promise<void> {
     const { workers, forgeApi, token }: RunPollerOptions = this.options;
     const requestId: string = randomUUID();
@@ -209,8 +210,7 @@ export class RunPoller implements StationConsumer {
     }
   }
 
-  // NOTE: an agent reports before it exits and forge was asked after that, so a finished run that
-  // forge still has open ended without a report.
+  // NOTE: an agent reports before it exits, so a finished run forge still has open never reported.
   private async reportDead(
     sent: WorkerRun[],
     ended: ReadonlySet<string>,

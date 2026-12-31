@@ -7,12 +7,12 @@ import {
   V1Job,
 } from '@kubernetes/client-node';
 import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
+import type { WorkerRun } from '../../runner/runner.types';
 import { ConflictError } from '../../helpers/errors';
 import { hasStatus, isInputRejection } from './k8s.errors';
 import { withTimeout } from '../../helpers/timeout';
-import type { WorkerRun } from '../../runner/runner.types';
-import { TemplateValues } from './k8s.template';
 import { WorkerJob } from '../../helpers/constants';
+import { TemplateValues } from './k8s.template';
 import HttpStatusCodes from 'http-status-codes';
 
 const WORKER_CONTAINER: string = 'worker';

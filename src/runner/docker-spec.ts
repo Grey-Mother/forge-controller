@@ -1,23 +1,13 @@
-import { ContainerBody, FolderMount, Labels } from '../integrations/docker/docker.types';
 import { ContainerRole, ContainerSpec, DockerSettings } from './runner.types';
+import { AgentContainer, EnvValues, RunFiles, RunSpec } from './runner.types';
+import { FolderMount, Labels } from '../integrations/docker/docker.types';
 import { Mount, VolumeMount } from '../integrations/docker/docker.types';
+import { UnlabelledBody, VolumeNames } from './runner.types';
 import { Common, DockerRun } from '../helpers/constants';
 import { StationRequested } from './station.message';
 import { DockerEnv } from '../helpers/env.docker';
-import { RunFiles, RunSpec } from './runner.types';
 
-type UnlabelledBody = Omit<ContainerBody, 'Labels'>;
-type EnvValues = Record<string, string>;
-type VolumeNames = Record<'workspace' | 'out' | 'meta' | 'githubToken', string>;
-
-interface AgentContainer {
-  command: readonly string[];
-  memoryMb: number;
-  env: EnvValues;
-  mounts: Mount[];
-}
-
-const { LABELS, ROLES, TARGETS } = DockerRun;
+const { LABELS, ROLES, TARGETS }: typeof DockerRun = DockerRun;
 
 function volume(source: string, target: string, readOnly: boolean = false): VolumeMount {
   const mount: VolumeMount = {
@@ -221,7 +211,28 @@ function agentContainer(
   return container;
 }
 
-/** The containers and volumes of one run: what the agent chart's Job template is in Kubernetes. */
+function runLabels(prefix: string, request: StationRequested): Labels {
+  const labels: Labels = {
+    [LABELS.OWNER]: prefix,
+    [LABELS.RUN_ID]: request.run_id.toLowerCase(),
+    [LABELS.TICKET_ID]: request.ticket_id,
+  };
+
+  return labels;
+}
+
+function containerSpec(
+  base: string,
+  labels: Labels,
+  role: ContainerRole,
+  body: UnlabelledBody,
+): ContainerSpec {
+  const ownLabels: Labels = { ...labels, [LABELS.ROLE]: role };
+
+  return { name: `${base}-${role}`, body: { ...body, Labels: ownLabels } };
+}
+
+// NOTE: mirrors the agent chart's Job template; a change there belongs here too.
 export function buildRunSpec(
   request: StationRequested,
   settings: DockerSettings,
@@ -230,35 +241,22 @@ export function buildRunSpec(
   const { DOCKER_PREFIX: prefix, AGENT_IMAGE: image }: DockerEnv = settings.docker;
   const runId: string = request.run_id.toLowerCase();
   const base: string = `${prefix}-${runId}`;
+  const labels: Labels = runLabels(prefix, request);
   const volumes: VolumeNames = volumeNames(base);
   const prepare: AgentContainer = prepareContainer(request, settings, files, volumes);
   const agent: AgentContainer = agentContainer(request, settings, files, volumes);
-  const labels: Labels = {
-    [LABELS.OWNER]: prefix,
-    [LABELS.RUN_ID]: runId,
-    [LABELS.TICKET_ID]: request.ticket_id,
-  };
-
-  const bodies: Record<ContainerRole, UnlabelledBody> = {
-    volumes: volumesBody(image, volumes),
-    prepare: agentBody(settings, prepare),
-    agent: agentBody(settings, agent),
-  };
-
-  const container = (role: ContainerRole): ContainerSpec => {
-    const body: ContainerBody = { ...bodies[role], Labels: { ...labels, [LABELS.ROLE]: role } };
-
-    return { name: `${base}-${role}`, body };
-  };
+  const chownBody: UnlabelledBody = volumesBody(image, volumes);
+  const prepareBody: UnlabelledBody = agentBody(settings, prepare);
+  const runBody: UnlabelledBody = agentBody(settings, agent);
 
   return {
     runId,
     labels,
     volumes: Object.values(volumes),
     containers: {
-      volumes: container(ROLES.VOLUMES),
-      prepare: container(ROLES.PREPARE),
-      agent: container(ROLES.AGENT),
+      volumes: containerSpec(base, labels, ROLES.VOLUMES, chownBody),
+      prepare: containerSpec(base, labels, ROLES.PREPARE, prepareBody),
+      agent: containerSpec(base, labels, ROLES.AGENT, runBody),
     },
   };
 }
