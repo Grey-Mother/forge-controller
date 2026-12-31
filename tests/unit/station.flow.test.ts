@@ -342,6 +342,21 @@ describe('createStationFlow', function () {
       },
     );
 
+    it('should clear the older Jobs before each budget lookup', async function () {
+      getBudget.mockResolvedValueOnce(NOT_ALLOWED);
+
+      await expect(flow(message, ctx)).resolves.toBeUndefined();
+      expect(clear).toHaveBeenCalledTimes(3);
+      expect(getBudget).toHaveBeenCalledTimes(2);
+
+      const [firstClear, secondClear, lastClear]: number[] = clear.mock.invocationCallOrder;
+      const [firstLookup, secondLookup]: number[] = getBudget.mock.invocationCallOrder;
+      const order: number[] = [firstClear, firstLookup, secondClear, secondLookup, lastClear];
+      const sorted: number[] = order.toSorted((a: number, b: number): number => a - b);
+
+      expect(order).toEqual(sorted);
+    });
+
     it('should resolve with no count and no Job when the ticket is gone on the re-check', async function () {
       getBudget.mockResolvedValue(NOT_ALLOWED);
       waitForTicket.mockResolvedValueOnce(ticket).mockResolvedValueOnce(undefined);
@@ -997,7 +1012,9 @@ describe('createStationFlow', function () {
         vi.advanceTimersByTime(ms);
       });
 
-      await expect(taking(message, ctx)).rejects.toMatchObject({ name: 'OlderJobsTimeoutError' });
+      await expect(taking(message, ctx)).rejects.toThrow(
+        'Older worker Jobs of the ticket are not gone after 5000ms: old',
+      );
       expect(jobs.create).not.toHaveBeenCalled();
       expect([...jobs.store.keys()]).toEqual(['old']);
     });
@@ -1015,7 +1032,10 @@ describe('createStationFlow', function () {
         cause: reason,
       });
 
-      await vi.waitFor(() => expect(jobs.listByTicket).toHaveBeenCalledTimes(2));
+      await vi.waitFor((): void => {
+        expect(jobs.listByTicket).toHaveBeenCalledTimes(2);
+      });
+
       controller.abort(reason);
       await stopped;
       expect(jobs.create).not.toHaveBeenCalled();

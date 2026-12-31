@@ -35,6 +35,12 @@ function isTerminating(job: V1Job): boolean {
   return terminating;
 }
 
+function isExpired(leftMs: number): boolean {
+  const expired: boolean = leftMs <= 0;
+
+  return expired;
+}
+
 function outcomeOf(err: unknown, signal: AbortSignal): OlderJobsOutcome {
   if (signal.aborted) return 'aborted';
 
@@ -126,9 +132,10 @@ export class OlderJobs {
 
       if (!left.length) return;
 
-      const leftMs: number = Math.ceil(deadline - performance.now());
+      const remainingMs: number = deadline - performance.now();
+      const leftMs: number = Math.ceil(remainingMs);
 
-      if (leftMs <= 0) throw new OlderJobsTimeoutError(left, this.config.maxWaitMs);
+      if (isExpired(leftMs)) throw new OlderJobsTimeoutError(left, this.config.maxWaitMs);
 
       const sleepMs: number = Math.min(OlderJobWait.POLL_INTERVAL_MS, leftMs);
 
@@ -142,7 +149,12 @@ export class OlderJobs {
     const jobs: V1Job[] = await this.jobs.listByTicket(run.ticketId);
     const listed: (string | undefined)[] = jobs.map(uidOf);
     const uids: Set<string | undefined> = new Set(listed);
-    const left: V1Job[] = older.filter((job: V1Job): boolean => uids.has(uidOf(job)));
+    const left: V1Job[] = older.filter((job: V1Job): boolean => {
+      const uid: string | undefined = uidOf(job);
+      const isListed: boolean = uids.has(uid);
+
+      return isListed;
+    });
 
     // NOTE: an abort that lands as the list answers must not count as gone.
     signal.throwIfAborted();

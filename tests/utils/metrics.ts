@@ -1,6 +1,6 @@
 import { olderJobsDeletedCounter } from '../../src/runner/runner.metrics';
-import { olderJobWaitHistogram } from '../../src/runner/runner.metrics';
 import { BlockedBy, waitingGauge } from '../../src/runner/runner.metrics';
+import { olderJobWaitHistogram } from '../../src/runner/runner.metrics';
 import { OlderJobsOutcome } from '../../src/runner/runner.types';
 import { Counter, Gauge, Histogram } from 'prom-client';
 

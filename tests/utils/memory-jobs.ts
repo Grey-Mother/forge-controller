@@ -54,39 +54,44 @@ function lookups(store: Map<string, V1Job>, keys: LabelKeys): Lookups {
     countRunning: vi.fn(async (): Promise<number> => {
       const running: V1Job[] = [...store.values()].filter(isJobRunning);
 
-      return running.length;
+      const count: number = running.length;
+
+      return count;
     }),
   };
 
   return found;
 }
 
+function remove(store: Map<string, V1Job>, name: string, slowPods: boolean): boolean {
+  const job: V1Job | undefined = store.get(name);
+
+  if (!job) return false;
+
+  store.set(name, { ...job, metadata: { ...job.metadata, deletionTimestamp: new Date() } });
+
+  if (!slowPods) store.delete(name);
+
+  return true;
+}
+
 function deletes(store: Map<string, V1Job>, keys: LabelKeys, slowPods: boolean): Deletes {
-  function remove(name: string): boolean {
-    const job: V1Job | undefined = store.get(name);
-
-    if (!job) return false;
-
-    store.set(name, { ...job, metadata: { ...job.metadata, deletionTimestamp: new Date() } });
-
-    if (!slowPods) store.delete(name);
-
-    return true;
-  }
-
   const found: Deletes = {
     delete: vi.fn(async (name: string): Promise<boolean> => {
-      const removed: boolean = remove(name);
+      const removed: boolean = remove(store, name, slowPods);
 
       return removed;
     }),
     deleteRunning: vi.fn(async (runId: string): Promise<string[]> => {
       const id: string = runId.toLowerCase();
       const names: string[] = [...store.entries()]
-        .filter(([, job]) => hasLabel(job, keys.RUN_ID, id) && isJobRunning(job))
-        .map(([name]) => name);
+        .filter(
+          ([, job]: [string, V1Job]): boolean =>
+            hasLabel(job, keys.RUN_ID, id) && isJobRunning(job),
+        )
+        .map(([name]: [string, V1Job]): string => name);
 
-      for (const name of names) remove(name);
+      for (const name of names) remove(store, name, slowPods);
 
       return names;
     }),

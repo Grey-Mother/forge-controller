@@ -35,7 +35,7 @@ describe('OlderJobs', function () {
 
   function workerJob(name: string, runId: string = oldRunId): V1Job {
     const labels: Record<string, string> = { [Labels.RUN_ID]: runId };
-    const job: V1Job = { metadata: { name, uid: `uid-${name}`, labels } };
+    const job: V1Job = { metadata: { name, uid: randomUUID(), labels } };
 
     return job;
   }
@@ -53,6 +53,27 @@ describe('OlderJobs', function () {
     };
 
     return complete;
+  }
+
+  function terminatingJob(name: string, runId?: string): V1Job {
+    const running: V1Job = workerJob(name, runId);
+    const job: V1Job = terminating(running);
+
+    return job;
+  }
+
+  function finishedJob(name: string): V1Job {
+    const running: V1Job = workerJob(name);
+    const job: V1Job = finished(running);
+
+    return job;
+  }
+
+  function finishedTerminatingJob(name: string): V1Job {
+    const complete: V1Job = finishedJob(name);
+    const job: V1Job = terminating(complete);
+
+    return job;
   }
 
   async function readMetrics(): Promise<Metrics> {
@@ -110,11 +131,13 @@ describe('OlderJobs', function () {
     { label: "only this run's Job runs", found: (): V1Job[] => [workerJob('own', run.runId)] },
     {
       label: "only this run's Job is terminating",
-      found: (): V1Job[] => [terminating(workerJob('own', run.runId))],
+      found: (): V1Job[] => [terminatingJob('own', run.runId)],
     },
-    { label: "another run's Job has finished", found: (): V1Job[] => [finished(workerJob('old'))] },
+    { label: "another run's Job has finished", found: (): V1Job[] => [finishedJob('old')] },
   ])('should do nothing when $label', async function ({ found }) {
-    listByTicket.mockResolvedValue(found());
+    const jobs: V1Job[] = found();
+
+    listByTicket.mockResolvedValue(jobs);
 
     await expect(olderJobs.clear(run, controller.signal)).resolves.toBeUndefined();
     expect(listByTicket).toHaveBeenCalledExactlyOnceWith(run.ticketId);
@@ -167,8 +190,11 @@ describe('OlderJobs', function () {
     await expectCounted({ deleted: 1, gone: 1 });
   });
 
-  it('should wait for a Job that is already terminating, and not delete it', async function () {
-    const old: V1Job = terminating(workerJob('old'));
+  it.each([
+    { label: 'already terminating', found: (): V1Job => terminatingJob('old') },
+    { label: 'finished and terminating', found: (): V1Job => finishedTerminatingJob('old') },
+  ])('should wait for a Job that is $label, and not delete it', async function ({ found }) {
+    const old: V1Job = found();
 
     listByTicket.mockResolvedValueOnce([old]).mockResolvedValueOnce([old]).mockResolvedValue([]);
 
@@ -208,7 +234,7 @@ describe('OlderJobs', function () {
   it('should neither delete nor wait for a Job that appears during the wait', async function () {
     const old: V1Job = workerJob('old');
     // NOTE: the same name with another uid is another Job, too.
-    const recreated: V1Job = { metadata: { ...old.metadata, uid: 'uid-recreated' } };
+    const recreated: V1Job = { metadata: { ...old.metadata, uid: randomUUID() } };
     const newer: V1Job = workerJob('newer', randomUUID());
 
     listByTicket
@@ -223,10 +249,7 @@ describe('OlderJobs', function () {
   });
 
   it('should reject past the limit, with the last sleep cut to the time left', async function () {
-    listByTicket.mockResolvedValue([
-      terminating(workerJob('first')),
-      terminating(workerJob('second')),
-    ]);
+    listByTicket.mockResolvedValue([terminatingJob('first'), terminatingJob('second')]);
 
     const result: Promise<void> = olderJobs.clear(run, controller.signal);
 
@@ -235,7 +258,9 @@ describe('OlderJobs', function () {
     );
 
     await expect(result).rejects.toBeInstanceOf(OlderJobsTimeoutError);
-    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([POLL_INTERVAL_MS, POLL_INTERVAL_MS, 1000]);
+    const slept: number[] = sleep.mock.calls.map(([ms]: Parameters<Sleep>): number => ms);
+
+    expect(slept).toEqual([POLL_INTERVAL_MS, POLL_INTERVAL_MS, 1000]);
     await expectCounted({ timeout: 1 });
   });
 
@@ -285,7 +310,7 @@ describe('OlderJobs', function () {
         { maxWaitMs: MAX_WAIT_MS },
       );
 
-      listByTicket.mockResolvedValue([terminating(workerJob('old'))]);
+      listByTicket.mockResolvedValue([terminatingJob('old')]);
 
       const result: Promise<void> = real.clear(run, controller.signal);
 
@@ -299,7 +324,7 @@ describe('OlderJobs', function () {
 
     it('should reject when it fires as a poll finds the Job gone', async function () {
       listByTicket
-        .mockResolvedValueOnce([terminating(workerJob('old'))])
+        .mockResolvedValueOnce([terminatingJob('old')])
         .mockImplementation(async (): Promise<V1Job[]> => {
           controller.abort(reason);
 
