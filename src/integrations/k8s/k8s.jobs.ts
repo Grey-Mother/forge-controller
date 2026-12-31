@@ -10,7 +10,9 @@ import { isJobRunning, LabelKeys, labelKeys, selectorFor } from './k8s.labels';
 import { ConflictError } from '../../helpers/errors';
 import { hasStatus, isInputRejection } from './k8s.errors';
 import { withTimeout } from '../../helpers/timeout';
+import type { WorkerRun } from '../../runner/runner.types';
 import { TemplateValues } from './k8s.template';
+import { WorkerJob } from '../../helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 
 const WORKER_CONTAINER: string = 'worker';
@@ -256,6 +258,22 @@ export class JobsRepository {
     for (const name of names) await this.delete(name);
 
     return names;
+  }
+
+  // NOTE: a Job made by a debug route may carry an id forge does not know as a run; it is left out.
+  async listRuns(): Promise<WorkerRun[]> {
+    const jobs: V1Job[] = await this.listManaged();
+    const runs: WorkerRun[] = jobs.flatMap((job: V1Job): WorkerRun[] => {
+      const runId: string | undefined = job.metadata?.labels?.[this.labels.RUN_ID];
+
+      if (!runId || !WorkerJob.RUN_ID_PATTERN.test(runId)) return [];
+
+      const running: boolean = isJobRunning(job);
+
+      return [{ runId, running }];
+    });
+
+    return runs;
   }
 
   // The capacity check: running worker Jobs, compared against max_workers by the caller.

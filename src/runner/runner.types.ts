@@ -1,8 +1,10 @@
 import type { StationParseFailure, StationRequested } from './station.message';
+import type { ForgeApiClient } from '../integrations/forge-api/forge-api.client';
 import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import type { TicketCheck, TicketRequest } from './ticket-check';
 import type { Client } from '../helpers/graceful-shutdown';
 import type { MalformedReason } from './station.message';
+import type { StationFlow } from './station.consumer';
 import type { BudgetCheck } from './budget-check';
 import type { JobCreator } from './job-creator';
 import type { CapacityGate } from './capacity';
@@ -106,4 +108,26 @@ export interface StationJobLog {
   station: string;
   attempt: number;
   requestId: string;
+}
+
+// NOTE: why a finished run is reported as failed; it never holds env values or log lines.
+export interface WorkerFailure {
+  ticketId: string;
+  reason: string;
+}
+
+export interface WorkerRun {
+  runId: string;
+  running: boolean;
+  // NOTE: only for a finished run, and only from a backend whose runs the controller reports.
+  failure?: WorkerFailure;
+}
+
+export interface RunPollerOptions {
+  workers: { listRuns(): Promise<WorkerRun[]> } & Pick<JobsRepository, 'deleteRunning'>;
+  forgeApi: Pick<ForgeApiClient, 'getControllerRuns' | 'reportRunFailed'>;
+  flow: StationFlow;
+  token: string;
+  intervalMs: number;
+  sleepFn?: Sleep;
 }

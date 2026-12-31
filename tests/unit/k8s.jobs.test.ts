@@ -540,6 +540,39 @@ describe('JobsRepository', function () {
     });
   });
 
+  describe('listRuns', function () {
+    it('should list the managed Jobs of runs and whether they run', async function () {
+      const [active, done]: string[] = [randomUUID(), randomUUID()];
+      const labelled = (runId: string, conditions: { type: string; status: string }[]): V1Job => {
+        const found: V1Job = {
+          metadata: { name: runId, labels: { [Labels.RUN_ID]: runId } },
+          status: { conditions },
+        } as V1Job;
+
+        return found;
+      };
+
+      api.listNamespacedJob.mockResolvedValue({
+        items: [
+          labelled(active, []),
+          labelled(done, [{ type: 'Failed', status: 'True' }]),
+          labelled('debug-run', []),
+          job('no-label'),
+        ],
+      });
+
+      await expect(jobs.listRuns()).resolves.toEqual([
+        { runId: active, running: true },
+        { runId: done, running: false },
+      ]);
+
+      expect(api.listNamespacedJob).toHaveBeenCalledExactlyOnceWith({
+        namespace: NAMESPACE,
+        labelSelector: `${PREFIX}/managed-by=${MANAGED_BY}`,
+      });
+    });
+  });
+
   describe('countRunning', function () {
     it('should count managed Jobs that are neither Complete nor Failed', async function () {
       api.listNamespacedJob.mockResolvedValue({

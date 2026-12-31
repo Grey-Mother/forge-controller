@@ -88,3 +88,10 @@ export const RunnerBackend = {
   KUBERNETES: 'kubernetes',
   DOCKER: 'docker',
 } as const;
+
+export const RunPolling = {
+  // NOTE: longer lists would not fit in the query string of one request.
+  MAX_SENT_RUNS: 100,
+  // NOTE: before the backend (5), which a flow in progress may still be using.
+  SHUTDOWN_PRIORITY: 1,
+} as const;
