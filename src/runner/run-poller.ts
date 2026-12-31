@@ -48,7 +48,12 @@ class RunLane {
 
     this.failed = this.failed.filter((id) => ownIds.includes(id));
 
-    const waiting: StationRequested[] = own.filter((request) => !known.has(runIdOf(request)));
+    const waiting: StationRequested[] = own.filter((request) => {
+      const runId: string = runIdOf(request);
+
+      return !known.has(runId);
+    });
+
     const [next]: StationRequested[] = waiting.toSorted((a, b) => this.turn(a) - this.turn(b));
 
     if (!next) return;
@@ -168,7 +173,8 @@ export class RunPoller implements StationConsumer {
       signal,
     );
 
-    const ended: Set<string> = new Set(answer.ended.map((id) => id.toLowerCase()));
+    const endedIds: string[] = answer.ended.map((id) => id.toLowerCase());
+    const ended: Set<string> = new Set(endedIds);
     const known: Set<string> = new Set([...inProgress, ...listedIds]);
     const requests: StationRequested[] = this.parse(answer.requested);
 
@@ -182,8 +188,9 @@ export class RunPoller implements StationConsumer {
   // NOTE: a closed run that runs again was started as it ended, so it is sent, and removed, again.
   private toSend(listed: WorkerRun[]): WorkerRun[] {
     const listedIds: string[] = listed.map(({ runId }) => runId);
+    const closedIds: string[] = listedIds.filter((id) => this.closed.has(id));
 
-    this.closed = new Set(listedIds.filter((id) => this.closed.has(id)));
+    this.closed = new Set(closedIds);
 
     const open: WorkerRun[] = listed.filter(
       ({ runId, running }) => running || !this.closed.has(runId),

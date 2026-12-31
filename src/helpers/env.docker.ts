@@ -84,7 +84,6 @@ function dockerInput(): NodeJS.ProcessEnv {
 // NOTE: read only with RUNNER_BACKEND=docker, so no other install needs these.
 export function loadDockerEnv(deadlineSeconds: number): DockerEnv {
   const agentTimeout: BaseValidator<number> = secondsBelow(deadlineSeconds);
-
   const input: NodeJS.ProcessEnv = dockerInput();
   const docker: DockerEnv = cleanEnv(input, {
     AGENT_IMAGE: taggedImage(),

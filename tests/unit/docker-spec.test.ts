@@ -3,7 +3,7 @@ import { ContainerSpec, DockerSettings, RunSpec } from '../../src/runner/runner.
 import { FolderMount, Mount } from '../../src/integrations/docker/docker.types';
 import { ContainerBody } from '../../src/integrations/docker/docker.types';
 import { readRunFiles, verifyFiles } from '../../src/runner/docker-files';
-import { loadYaml, V1Container, V1Job } from '@kubernetes/client-node';
+import { loadYaml, V1Container, V1Job, V1VolumeMount } from '@kubernetes/client-node';
 import { StationRequested } from '../../src/runner/station.message';
 import { buildRunSpec } from '../../src/runner/docker-spec';
 import { chmodSync, readFileSync, rmSync } from 'fs';
@@ -45,6 +45,18 @@ describe('The containers of a Docker run', function () {
   function useFiles(files: Record<string, string>): void {
     rmSync(folder, { recursive: true, force: true });
     folder = filesFolder(files);
+  }
+
+  function isInput({ mountPath }: V1VolumeMount): boolean {
+    const input: boolean = mountPath === '/input';
+
+    return input;
+  }
+
+  function isRoot(): boolean {
+    const root: boolean = process.geteuid?.() === 0;
+
+    return root;
   }
 
   function several(): DockerSettings {
@@ -114,7 +126,7 @@ describe('The containers of a Docker run', function () {
       const { body }: ContainerSpec = made[role];
       const names: string[] = job.env!.map(({ name }) => name);
       const mounts: [string, boolean][] = job
-        .volumeMounts!.filter(({ mountPath }) => mountPath !== '/input')
+        .volumeMounts!.filter((mount) => !isInput(mount))
         .map(({ mountPath, readOnly = false }) => [mountPath, readOnly]);
 
       expect(Object.keys(envOf(body)).toSorted()).toEqual([...names, ...newer].toSorted());
@@ -342,7 +354,7 @@ describe('The containers of a Docker run', function () {
     });
 
     // NOTE: root reads every file, so there is nothing to see as root.
-    it.skipIf(process.geteuid?.() === 0)('should name an unreadable file', async function () {
+    it.skipIf(isRoot())('should name an unreadable file', async function () {
       const path: string = join(folder, 'github-app/private-key.pem');
 
       chmodSync(path, 0o000);

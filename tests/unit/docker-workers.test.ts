@@ -22,6 +22,7 @@ describe('DockerWorkers', function () {
   const DEADLINE_REASON: string = 'The run passed its deadline of 3300 seconds';
   const NOT_STARTED_REASON: string =
     'The agent container was not started within the deadline of 3300 seconds';
+
   const ENDED: string = 'container ended without reporting: exit code';
   const FINISHED_LOG: string = 'Run finished';
 
@@ -43,6 +44,18 @@ describe('DockerWorkers', function () {
       signal?.addEventListener('abort', () => reject(signal.reason));
     });
   };
+
+  function isPull(call: string): boolean {
+    const pull: boolean = call === 'POST /images/create';
+
+    return pull;
+  }
+
+  function isCreate(call: string): boolean {
+    const create: boolean = call === 'POST /containers/create';
+
+    return create;
+  }
 
   function build(): DockerWorkers {
     const built: DockerWorkers = new DockerWorkers(
@@ -181,17 +194,18 @@ describe('DockerWorkers', function () {
       await workers.createForStation(request);
       await workers.createForStation(stationRequest());
 
-      expect(docker.calls.filter((call) => call === 'POST /images/create')).toHaveLength(1);
+      expect(docker.calls.filter(isPull)).toHaveLength(1);
     });
 
     it('should make nothing when the pull fails', async function () {
       docker.images.clear();
       docker.intercept = (call) =>
-        call === 'POST /images/create' ? { status: 200, body: '{"error":"denied"}' } : undefined;
+        isPull(call) ? { status: 200, body: '{"error":"denied"}' } : undefined;
 
       await expect(workers.createForStation(request)).rejects.toMatchObject({
         message: 'Docker POST /images/create failed: agent:v1: denied',
       });
+
       expectNothingLeft();
     });
 
@@ -255,6 +269,7 @@ describe('DockerWorkers', function () {
       await expect(workers.createForStation(request)).rejects.toMatchObject({
         message: `Docker ${failing} failed: 500 broken`,
       });
+
       expectNothingLeft();
     });
 
@@ -265,16 +280,20 @@ describe('DockerWorkers', function () {
       let creates: number = 0;
 
       docker.intercept = (call) => {
-        if (call !== 'POST /containers/create') return undefined;
+        if (!isCreate(call)) return undefined;
 
         creates += 1;
 
-        return creates > before ? { status: 500, body: { message: 'broken' } } : undefined;
+        const broken: FakeAnswer = { status: 500, body: { message: 'broken' } };
+        const answer: FakeAnswer | undefined = creates > before ? broken : undefined;
+
+        return answer;
       };
 
       await expect(workers.createForStation(request)).rejects.toMatchObject({
         message: 'Docker POST /containers/create failed: 500 broken',
       });
+
       expectNothingLeft();
     });
 
@@ -316,6 +335,7 @@ describe('DockerWorkers', function () {
       await expect(workers.createForStation(request)).rejects.toMatchObject({
         message: `Docker POST /containers/${prepare}/start failed: 500 POST /containers/${prepare}/start`,
       });
+
       expect(logger.error).toHaveBeenCalledExactlyOnceWith(
         { runId: request.run_id, err: expect.any(Error) },
         'Could not remove a failed start; the watch tries again',
@@ -456,7 +476,7 @@ describe('DockerWorkers', function () {
       { label: 'with another exit code', code: 2, oom: false, end: '2' },
       { label: 'with exit code 0', code: 0, oom: false, end: '0' },
     ])('should give the reason of an agent that ended $label', async function (row) {
-      const { code, oom, end } = row;
+      const { code, oom, end }: typeof row = row;
 
       docker.exit(prepare, 0);
       await check();

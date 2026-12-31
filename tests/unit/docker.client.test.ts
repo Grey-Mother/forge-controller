@@ -156,15 +156,27 @@ describe('DockerClient', function () {
   });
 
   it.each([
-    { label: 'a normal call', ms: 10_000, act: () => client.ping() },
-    { label: 'a stop', ms: 45_000, act: () => client.stopContainer(name) },
-    { label: 'a pull', ms: 900_000, act: () => client.pullImage(IMAGE) },
-  ])('should give up on $label after $ms ms', async function ({ ms, act }) {
+    { label: 'a normal call', ms: 10_000, call: () => 'GET /_ping', act: () => client.ping() },
+    {
+      label: 'a stop',
+      ms: 45_000,
+      call: () => `POST /containers/${name}/stop`,
+      act: () => client.stopContainer(name),
+    },
+    {
+      label: 'a pull',
+      ms: 900_000,
+      call: () => 'POST /images/create',
+      act: () => client.pullImage(IMAGE),
+    },
+  ])('should give up on $label after $ms ms', async function ({ ms, call, act }) {
     const timeout: MockInstance = vi
       .spyOn(AbortSignal, 'timeout')
       .mockReturnValue(AbortSignal.abort());
 
-    await expect(act()).rejects.toThrow(new RegExp(`^Docker .+ failed: no answer within ${ms}ms$`));
+    await expect(act()).rejects.toMatchObject({
+      message: `Docker ${call()} failed: no answer within ${ms}ms`,
+    });
     expect(timeout).toHaveBeenCalledExactlyOnceWith(ms);
   });
 
@@ -207,6 +219,7 @@ describe('DockerClient', function () {
       {
         label: 'is cut off',
         answer: { status: 200, body: '{"status":"Pull' },
+        // NOTE: the rest is Node's JSON error, whose text changes with its version.
         message: /^Docker POST \/images\/create failed: /,
       },
     ])('should reject a pull that $label', async function ({ answer, message }) {

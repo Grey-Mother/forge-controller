@@ -137,8 +137,8 @@ describe('When booting without Kafka', function () {
       '../../src/integrations/k8s/k8s.jobs',
     );
 
-    const [[options]] = create.poller.mock.calls as [[RunPollerOptions]];
-    const [[{ clients }]] = register.mock.calls;
+    const [[options]]: [[RunPollerOptions]] = create.poller.mock.calls as [[RunPollerOptions]];
+    const [[{ clients }]]: { clients: unknown[] }[][] = register.mock.calls;
 
     expect(options).toMatchObject({
       token: 'controller-token-secret',
@@ -175,8 +175,8 @@ describe('When booting without Kafka', function () {
       await boot();
       await vi.waitFor(() => expect(create.pollerRun).toHaveBeenCalledTimes(1));
 
-      const [[options]] = create.poller.mock.calls as [[RunPollerOptions]];
-      const [[{ clients }]] = register.mock.calls;
+      const [[options]]: [[RunPollerOptions]] = create.poller.mock.calls as [[RunPollerOptions]];
+      const [[{ clients }]]: { clients: unknown[] }[][] = register.mock.calls;
 
       expect(docker.load).toHaveBeenCalledExactlyOnceWith(3300);
       expect(docker.client).toHaveBeenCalledExactlyOnceWith('/run/docker.sock');

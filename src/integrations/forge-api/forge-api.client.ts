@@ -3,6 +3,7 @@ import { Budget, FailureLevel, Lookup, NoAnswer } from './forge-api.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { ForgeApi, Headers } from '../../helpers/constants';
 import { isSuccess } from '../../helpers/http-status';
+import { isString } from '../../helpers/guards';
 import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
 import { AxiosRequestConfig } from 'axios';
@@ -371,12 +372,6 @@ function hasId(id: string): (value: unknown) => boolean {
 
     return matched;
   };
-}
-
-function isString(value: unknown): value is string {
-  const string: boolean = typeof value === 'string';
-
-  return string;
 }
 
 function isObject(value: unknown): value is object {

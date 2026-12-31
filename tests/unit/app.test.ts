@@ -62,7 +62,9 @@ describe('The debug routes', function () {
   });
 
   it('should be mounted with Kubernetes', async function () {
-    const k8s = { jobs: { countRunning: async () => 2 } } as unknown as K8sRouterDeps;
+    const k8s: K8sRouterDeps = {
+      jobs: { countRunning: async () => 2 },
+    } as unknown as K8sRouterDeps;
 
     await expect(runningCount(k8s)).resolves.toEqual({ status: 200, body: { running: 2 } });
     expect(logger.warn).not.toHaveBeenCalledWith(NO_EFFECT);
@@ -73,6 +75,7 @@ describe('The debug routes', function () {
       status: 404,
       body: { description: "The requested endpoint 'GET /v1/k8s/running-count' does not exist" },
     });
+
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith(NO_EFFECT);
   });
 });

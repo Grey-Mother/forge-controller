@@ -81,7 +81,6 @@ export class FakeForge {
   private handle({ method, headers }: IncomingMessage, url: URL, body: object): Answer {
     if (isRunList(url)) {
       const allowed: boolean = headers.authorization === `Bearer ${this.token}`;
-
       const list: Answer = allowed ? this.controllerRuns(url) : { status: 401, body: {} };
 
       return list;

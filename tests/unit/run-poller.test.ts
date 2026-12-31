@@ -1,8 +1,9 @@
 import { ControllerRuns, FailedRunReport } from '../../src/integrations/forge-api/forge-api.types';
-import { ForgeApiError } from '../../src/integrations/forge-api/forge-api.client';
+import { ForgeApiClient, ForgeApiError } from '../../src/integrations/forge-api/forge-api.client';
 import { messagesMalformedCounter } from '../../src/runner/runner.metrics';
 import { flowFailuresCounter } from '../../src/runner/runner.metrics';
 import { StationRequested } from '../../src/runner/station.message';
+import { MetricObjectWithValues, MetricValue } from 'prom-client';
 import { createStationFlow } from '../../src/runner/station.flow';
 import { StationJobResult } from '../../src/runner/runner.types';
 import { StationFlow } from '../../src/runner/station.consumer';
@@ -26,6 +27,8 @@ vi.mock('../../src/helpers/logger', () => ({ logger }));
 vi.mock('../../src/helpers/env', () => ({ env: {} }));
 
 describe('RunPoller', function () {
+  type Metric = MetricObjectWithValues<MetricValue<string>>;
+
   const TOKEN: string = 'controller-token-secret';
   const RUN_CODE: string = 'a'.repeat(64);
   const INTERVAL_MS: number = 5000;
@@ -84,7 +87,7 @@ describe('RunPoller', function () {
   // NOTE: the real flow and checks, so what a polled run passes is what a Kafka message passes.
   function realFlow(): StationFlow {
     const retry: { retryIntervalMs: number } = { retryIntervalMs: RETRY_INTERVAL_MS };
-    const forgeApi = {
+    const forgeApi: Pick<ForgeApiClient, 'getTicket' | 'getRun' | 'getBudget'> = {
       getTicket: async (id: string) => {
         calls.push('ticket');
 
@@ -333,7 +336,7 @@ describe('RunPoller', function () {
       await start();
       await nextRound();
 
-      const { values } = await messagesMalformedCounter.get();
+      const { values }: Metric = await messagesMalformedCounter.get();
       const logged: string = JSON.stringify(logger.error.mock.calls);
 
       expect(values).toEqual([{ labels: { reason: 'schema' }, value: 2 }]);
@@ -351,7 +354,7 @@ describe('RunPoller', function () {
       for (let round = 0; round < 4; round += 1) await nextRound();
 
       const tried: string[] = flow.mock.calls.map(([{ run_id: runId }]) => runId);
-      const { values } = await flowFailuresCounter.get();
+      const { values }: Metric = await flowFailuresCounter.get();
 
       expect(tried).toEqual([a, b, c, a, b].map(({ run_id: runId }) => runId));
       expect(values[0].value).toBe(5);
@@ -526,7 +529,7 @@ describe('RunPoller', function () {
     await start();
     await poller.close();
 
-    const { values } = await flowFailuresCounter.get();
+    const { values }: Metric = await flowFailuresCounter.get();
 
     expect(hold).toHaveBeenCalledTimes(1);
     expect(createForStation).not.toHaveBeenCalled();

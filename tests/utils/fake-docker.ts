@@ -166,7 +166,6 @@ export class FakeDocker {
     if (isPing(call)) return { status: 200, body: 'OK' };
 
     const name: string = call.replace(/^GET \/(networks|images)\/|\/json$/g, '');
-
     const network: FakeAnswer = known(this.networks, name);
     const image: FakeAnswer = known(this.images, name);
 

@@ -6,6 +6,7 @@ import { ConflictError } from '../../helpers/errors';
 import { DockerCall, Labels } from './docker.types';
 import { Docker } from '../../helpers/constants';
 import { StatusCodes } from 'http-status-codes';
+import { isString } from '../../helpers/guards';
 import { createInterface } from 'readline';
 import { Readable } from 'stream';
 
@@ -20,12 +21,6 @@ export class DockerError extends Error {
   ) {
     super(`Docker ${method} ${path} failed: ${reason}`);
   }
-}
-
-function isString(value: unknown): value is string {
-  const string: boolean = typeof value === 'string';
-
-  return string;
 }
 
 function isCancelled(err: unknown): boolean {
@@ -116,7 +111,6 @@ export class DockerClient {
     );
 
     const found: (DockerContainer | undefined)[] = await Promise.all(inspections);
-
     const containers: DockerContainer[] = found.filter((container) => container !== undefined);
 
     return containers;

@@ -211,8 +211,7 @@ async function createDockerBackend(clients: Client[]): Promise<WorkerBackend> {
 }
 
 async function listen(server: Server): Promise<void> {
-  // Wait for the bind: a taken port then fails startup (logged, exit 1) instead of reaching the
-  // uncaughtException handler, which keeps a process with no server alive.
+  // NOTE: waits for the bind, so a taken port fails the startup, not the uncaughtException handler.
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(env.PORT, () => {
