@@ -75,6 +75,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm unit-tests
 
+  # Runs agents as containers on the runner's own Docker, with a stub agent image and a fake forge.
+  tests-integration-docker:
+    name: tests:integration:docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm integration-tests tests/integration/docker-workers.test.ts
+
   chart:
     name: chart:lint
     runs-on: ubuntu-latest
@@ -103,6 +118,29 @@ jobs:
         run: |
           if helm template forge-controller chart/forge-controller > /dev/null 2>&1; then
             echo "::error::The chart rendered without kafka.brokers; it must fail."
+            exit 1
+          fi
+
+      - name: Polls the forge API without Kafka, and only with the token's Secret
+        run: |
+          poll="--set runner.queue=poll --set forgeApi.url=http://forge-api"
+          helm template forge-controller chart/forge-controller $poll --set runner.controllerTokenSecret.name=forge-token > poll.yaml
+          grep -q 'name: RUN_QUEUE, value: "poll"' poll.yaml
+          grep -A 4 'name: CONTROLLER_TOKEN' poll.yaml | grep -q 'name: "forge-token"'
+          if grep -q 'name: KAFKA_HOST' poll.yaml; then
+            echo "::error::The chart set KAFKA_HOST with runner.queue=poll."
+            exit 1
+          fi
+          if helm template forge-controller chart/forge-controller $poll > /dev/null 2>&1; then
+            echo "::error::The chart rendered with runner.queue=poll and no Secret for the token; it must fail."
+            exit 1
+          fi
+      - name: Reads Kafka, and names nothing of polling, with the default values
+        run: |
+          helm template forge-controller chart/forge-controller --set kafka.brokers=kafka:9092 --set forgeApi.url=http://forge-api > default.yaml
+          grep -q 'name: KAFKA_HOST, value: "kafka:9092"' default.yaml
+          if grep -qE 'name: (RUN_QUEUE|CONTROLLER_TOKEN)' default.yaml; then
+            echo "::error::The chart set a polling variable with the default values."
             exit 1
           fi
 
@@ -174,5 +212,5 @@ jobs:
           DIGEST=$(docker buildx imagetools inspect "$IMAGE" --format '{{json .Manifest}}' | jq -r .digest)
           echo "ref=${IMAGE%:*}@$DIGEST" >> "$GITHUB_OUTPUT"
 
-  # tests:integration (devstack + this run's image, as in koa-be-template) comes back once
-  # tests/integration exists; with no test files vitest would fail the job.
+  # tests:integration (devstack + this run's image, as in koa-be-template) comes back once there are
+  # integration tests that need them; the Docker one has its own job above.
