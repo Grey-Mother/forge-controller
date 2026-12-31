@@ -109,6 +109,8 @@ export function createCommandConsumer({ topic, jobs }: CommandConsumerOptions): 
     name: CommandConsumer.NAME,
     topics: [topic],
     autoCommit: false,
+    // NOTE: a partition with no committed offset would otherwise restart at its end and skip a stop.
+    fromBeginning: true,
     processor: (payload: EachMessagePayload): Promise<void> => handler.handle(payload),
   });
 

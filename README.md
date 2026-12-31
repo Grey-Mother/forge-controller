@@ -274,7 +274,8 @@ after each budget wait), after the capacity wait, and after the Job is created.
   reads the run from the `runs` of `GET /v1/tickets/{id}`. It does not use the run's own route,
   `GET /v1/tickets/{id}/runs/{run_id}`: forge-api wants a user session there and answers the
   controller `401`, which would be retried forever. A ticket without valid `runs` is a
-  `ForgeApiError`, never a missing run.
+  `ForgeApiError`, never a missing run. **Deploy a forge-api whose tickets carry `runs` first**: against
+  an older one every request waits here, logged as `forge-api ticket lists no runs`.
 - When a check finds the run ended, or the ticket check finds no ticket, the flow deletes the run's
   running Jobs and commits. Before the create there is normally none; one is left when the controller
   stopped between the create and the last check, or when that check's delete failed. The first check
@@ -375,8 +376,9 @@ unless `RUNNER_COMMAND_CONSUMER_ENABLED` is `false` (chart: `runner.commandConsu
 `true`).
 
 **The topic must exist before the deploy**, unless the Kafka cluster creates topics by itself: the
-controller does not start without it. Deploy this version before forge publishes commands. A new
-group starts at the end of the topic, so commands sent before its first join are not processed.
+controller does not start without it. The group reads the topic from its
+beginning, and so does a partition with no committed offset on every later join: no stop is skipped,
+and one handled again finds no running Job.
 
 The one command is `stop`, which deletes the running worker Job of a run:
 

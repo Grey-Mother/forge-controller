@@ -482,7 +482,7 @@ describe('Station commands', function () {
       consumer = createCommandConsumer({ topic: TOPIC, jobs });
     });
 
-    it('should read the topic in its own group with autoCommit off', async function () {
+    it('should read the topic from its beginning, in its own group with autoCommit off', async function () {
       await consumer.run();
 
       expect(kafka.consumerConfig).toHaveBeenCalledExactlyOnceWith(
@@ -491,7 +491,7 @@ describe('Station commands', function () {
 
       expect(kafka.consumer.subscribe).toHaveBeenCalledExactlyOnceWith({
         topics: [TOPIC],
-        fromBeginning: false,
+        fromBeginning: true,
       });
 
       expect(kafka.consumer.run).toHaveBeenCalledExactlyOnceWith({

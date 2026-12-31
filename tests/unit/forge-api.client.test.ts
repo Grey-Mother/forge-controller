@@ -518,6 +518,28 @@ describe('ForgeApiClient.getRun', function () {
   it.each([
     { label: 'missing', runs: (): unknown => undefined },
     { label: 'not an array', runs: (): unknown => ({}) },
+  ])(
+    'should reject with a ForgeApiError that names the cause when runs is $label',
+    async function ({ runs }) {
+      const cause: string =
+        'forge-api ticket lists no runs; the run check needs a forge-api whose tickets carry `runs`';
+      const given: unknown = runs();
+      const ticket: object = ticketWith(given);
+
+      handler = reply(200, ticket);
+
+      const reading: Promise<unknown> = client().getRun(ticketId, runId, REQUEST_ID);
+
+      await expect(reading).rejects.toBeInstanceOf(ForgeApiError);
+      await expect(reading).rejects.toThrow(cause);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        { ticketId, runId, requestId: REQUEST_ID },
+        cause,
+      );
+    },
+  );
+
+  it.each([
     { label: 'without the status of the run', runs: (): unknown => [{ id: runId }] },
     { label: 'with a status that is no string', runs: (): unknown => [{ id: runId, status: 1 }] },
   ])('should reject with a ForgeApiError when runs is $label', async function ({ runs }) {

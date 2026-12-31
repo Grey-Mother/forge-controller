@@ -58,6 +58,9 @@ export interface ForgeApiConfig {
 // The `X-User-Id` the controller sends: it acts for no one user.
 const ANY_USER = '*';
 
+const NO_RUNS: string =
+  'forge-api ticket lists no runs; the run check needs a forge-api whose tickets carry `runs`';
+
 // The `format: uuid` check forge-api's request validator applies to the path id.
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -127,7 +130,15 @@ export class ForgeApiClient {
     const { runs }: Ticket = ticket;
     const id: string = runId.toLowerCase();
     const matches: (value: unknown) => boolean = hasId(id);
-    const found: unknown = Array.isArray(runs) ? runs.find(matches) : null;
+
+    // NOTE: named apart, since an older forge-api lists no `runs` and every request then waits.
+    if (!Array.isArray(runs)) {
+      logger.error({ ticketId, runId, requestId }, NO_RUNS);
+
+      throw new ForgeApiError(NO_RUNS);
+    }
+
+    const found: unknown = runs.find(matches);
 
     // NOTE: only this run is validated, so a bad entry of another run cannot hold the request.
     if (found === undefined) return undefined;
