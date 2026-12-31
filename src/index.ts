@@ -12,11 +12,14 @@ import { createStationFlow } from './runner/station.flow';
 import { createStationConsumer, GATEWAY_ROLE } from './runner/station.consumer';
 import { StationConsumerRole, StationConsumer } from './runner/runner.types';
 import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
-import { QueueStarter, WorkerBackend } from './runner/runner.types';
+import { BackendCreator, QueueStarter, WorkerBackend } from './runner/runner.types';
 import { StationFlow, PLAN_ROLE } from './runner/station.consumer';
 import { createCommandConsumer } from './runner/command.consumer';
 import { K8sRouterDeps } from './servers/k8s/k8s.routes';
-import { modes, isPolling } from './helpers/env.modes';
+import { modes, isDocker, isPolling } from './helpers/env.modes';
+import { DockerClient } from './integrations/docker/docker.client';
+import { DockerEnv, loadDockerEnv } from './helpers/env.docker';
+import { DockerWorkers } from './runner/docker-workers';
 import { JobCreator } from './runner/job-creator';
 import { RunPoller } from './runner/run-poller';
 import { RunCheck } from './runner/run-check';
@@ -182,6 +185,29 @@ async function createKubernetesBackend(clients: Client[]): Promise<WorkerBackend
   return { jobs, jobCreator, capacity, debug };
 }
 
+async function createDockerBackend(clients: Client[]): Promise<WorkerBackend> {
+  const deadlineSeconds: number = env.RUNNER_JOB_ACTIVE_DEADLINE_SECONDS;
+  const docker: DockerEnv = loadDockerEnv(deadlineSeconds);
+  const client: DockerClient = new DockerClient(docker.DOCKER_SOCKET_PATH);
+  const workers: DockerWorkers = new DockerWorkers(client, {
+    docker,
+    deadlineSeconds,
+    forgeApiUrl: env.FORGE_API_URL,
+    maxWorkers: env.RUNNER_MAX_WORKERS,
+  });
+
+  // NOTE: checked once here only, as the access to Kubernetes is.
+  await workers.verifyAccess();
+
+  clients.push(workers);
+
+  await workers.run();
+
+  const capacity: CapacityGate = createCapacity(workers);
+
+  return { jobs: workers, jobCreator: workers, capacity };
+}
+
 async function listen(server: Server): Promise<void> {
   // Wait for the bind: a taken port then fails startup (logged, exit 1) instead of reaching the
   // uncaughtException handler, which keeps a process with no server alive.
@@ -197,7 +223,8 @@ async function listen(server: Server): Promise<void> {
 }
 
 async function startServer(clients: Client[]): Promise<void> {
-  const backend: WorkerBackend = await createKubernetesBackend(clients);
+  const createBackend: BackendCreator = isDocker() ? createDockerBackend : createKubernetesBackend;
+  const backend: WorkerBackend = await createBackend(clients);
   const app = await createApplication(backend.debug);
   const server: Server = http.createServer();
   const callback = app.callback();

@@ -1,44 +1,56 @@
 import { RunPollerOptions } from '../../src/runner/runner.types';
 import { vi } from 'vitest';
 
-const { env, modes, server, register, exit, K8sClient, create, logger } = vi.hoisted(() => ({
-  env: {
-    PORT: 4500,
-    RUNNER_MAX_WORKERS: 1,
-    RUNNER_STATION_CONSUMER_ENABLED: true,
-    RUNNER_COMMAND_CONSUMER_ENABLED: true,
-  },
-  modes: {
-    CONTROLLER_TOKEN: 'controller-token-secret',
-    RUN_POLL_INTERVAL_MS: 5000,
-    docker: false,
-  },
-  server: {
-    on: vi.fn(),
-    off: vi.fn(),
-    once: vi.fn(),
-    listen: vi.fn((_port: number, done: () => void): void => done()),
-  },
-  register: vi.fn<(options: { clients: unknown[] }) => void>(),
-  exit: vi.fn(),
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-  // NOTE: kept across vi.resetModules(), so every boot calls the same mocks.
-  create: {
-    app: vi.fn((_debug?: object) => ({ callback: vi.fn() })),
-    flow: vi.fn<(deps: object) => unknown>(() => vi.fn()),
-    station: vi.fn(),
-    command: vi.fn(),
-    poller: vi.fn<(options: object) => void>(),
-    pollerRun: vi.fn(),
-    template: vi.fn(),
-  },
-  K8sClient: {
-    init: vi.fn(),
-    verifyAccess: vi.fn(),
-    getBatchApi: vi.fn(),
-    getCoreApi: vi.fn(),
-  },
-}));
+const { env, modes, server, register, exit, K8sClient, docker, create, logger } = vi.hoisted(
+  () => ({
+    env: {
+      PORT: 4500,
+      RUNNER_MAX_WORKERS: 1,
+      RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: 3300,
+      FORGE_API_URL: 'http://forge:3000',
+      RUNNER_STATION_CONSUMER_ENABLED: true,
+      RUNNER_COMMAND_CONSUMER_ENABLED: true,
+    },
+    modes: {
+      CONTROLLER_TOKEN: 'controller-token-secret',
+      RUN_POLL_INTERVAL_MS: 5000,
+      docker: false,
+    },
+    server: {
+      on: vi.fn(),
+      off: vi.fn(),
+      once: vi.fn(),
+      listen: vi.fn((_port: number, done: () => void): void => done()),
+    },
+    register: vi.fn<(options: { clients: unknown[] }) => void>(),
+    exit: vi.fn(),
+    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    // NOTE: kept across vi.resetModules(), so every boot calls the same mocks.
+    create: {
+      app: vi.fn((_debug?: object) => ({ callback: vi.fn() })),
+      flow: vi.fn<(deps: object) => unknown>(() => vi.fn()),
+      station: vi.fn(),
+      command: vi.fn(),
+      poller: vi.fn<(options: object) => void>(),
+      pollerRun: vi.fn(),
+      template: vi.fn(),
+    },
+    docker: {
+      env: { DOCKER_SOCKET_PATH: '/run/docker.sock' },
+      load: vi.fn<(deadlineSeconds: number) => unknown>(),
+      client: vi.fn<(socketPath: string) => void>(),
+      workers: vi.fn<(client: object, settings: object) => void>(),
+      verifyAccess: vi.fn<() => Promise<void>>(),
+      run: vi.fn(),
+    },
+    K8sClient: {
+      init: vi.fn(),
+      verifyAccess: vi.fn(),
+      getBatchApi: vi.fn(),
+      getCoreApi: vi.fn(),
+    },
+  }),
+);
 
 vi.mock('../../src/helpers/env', () => ({ env }));
 vi.mock('../../src/helpers/env.modes', () => ({
@@ -58,6 +70,26 @@ vi.mock('../../src/integrations/k8s/k8s.template', () => ({
   isAgentType: vi.fn(),
   loadJobTemplate: create.template,
   readDefaultModel: vi.fn(),
+}));
+
+vi.mock('../../src/helpers/env.docker', () => ({ loadDockerEnv: docker.load }));
+vi.mock('../../src/integrations/docker/docker.client', () => ({
+  DockerClient: class {
+    constructor(socketPath: string) {
+      docker.client(socketPath);
+    }
+  },
+}));
+
+vi.mock('../../src/runner/docker-workers', () => ({
+  DockerWorkers: class {
+    verifyAccess: () => Promise<void> = docker.verifyAccess;
+    run: () => void = docker.run;
+
+    constructor(client: object, settings: object) {
+      docker.workers(client, settings);
+    }
+  },
 }));
 
 vi.mock('../../src/runner/station.flow', () => ({ createStationFlow: create.flow }));
@@ -94,6 +126,7 @@ describe('When booting without Kafka', function () {
     vi.clearAllMocks();
     env.RUNNER_STATION_CONSUMER_ENABLED = true;
     modes.docker = false;
+    docker.load.mockReturnValue(docker.env);
   });
 
   it('should poll over the Kubernetes backend and build no Kafka consumer', async function () {
@@ -131,5 +164,47 @@ describe('When booting without Kafka', function () {
 
     expect(create.poller).not.toHaveBeenCalled();
     expect(create.command).not.toHaveBeenCalled();
+  });
+
+  describe('with Docker', function () {
+    beforeEach(function () {
+      modes.docker = true;
+    });
+
+    it('should check Docker, watch and poll, and never touch Kubernetes', async function () {
+      await boot();
+      await vi.waitFor(() => expect(create.pollerRun).toHaveBeenCalledTimes(1));
+
+      const [[options]] = create.poller.mock.calls as [[RunPollerOptions]];
+      const [[{ clients }]] = register.mock.calls;
+
+      expect(docker.load).toHaveBeenCalledExactlyOnceWith(3300);
+      expect(docker.client).toHaveBeenCalledExactlyOnceWith('/run/docker.sock');
+      expect(docker.workers).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        docker: docker.env,
+        deadlineSeconds: 3300,
+        forgeApiUrl: 'http://forge:3000',
+        maxWorkers: 1,
+      });
+
+      expect(docker.verifyAccess).toHaveBeenCalledBefore(docker.run);
+      expect(docker.run).toHaveBeenCalledTimes(1);
+      expect(clients).toEqual([options.workers, expect.anything()]);
+      expect(create.app).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(create.template).not.toHaveBeenCalled();
+      expect(K8sClient.init).not.toHaveBeenCalled();
+      expect(K8sClient.verifyAccess).not.toHaveBeenCalled();
+      expect(create.command).not.toHaveBeenCalled();
+    });
+
+    it('should exit when Docker cannot be used', async function () {
+      docker.verifyAccess.mockRejectedValueOnce(new Error('no socket'));
+      vi.resetModules();
+      await vi.importActual('../../src/index');
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(1));
+
+      expect(docker.run).not.toHaveBeenCalled();
+      expect(server.listen).not.toHaveBeenCalled();
+    });
   });
 });

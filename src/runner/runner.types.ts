@@ -145,6 +145,8 @@ export interface WorkerBackend {
   debug?: K8sRouterDeps;
 }
 
+export type BackendCreator = (clients: Client[]) => Promise<WorkerBackend>;
+
 export type QueueStarter = (clients: Client[], backend: WorkerBackend) => Promise<void>;
 
 // NOTE: what the operator's files give one run: host paths to mount, and extra env for the agent.
