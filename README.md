@@ -500,7 +500,8 @@ it is away.
 
 One worker per ticket holds here too: before a run starts, the ticket's other runs (the same
 `forge.ticket-id`) are stopped and removed, finished ones included. If that fails, the new run does
-not start, and a later poll tries again.
+not start, and a later poll tries again. A shutdown ends an image pull that is still going, and
+starts nothing after it.
 
 Every 2 seconds the controller starts the agent of a run whose `prepare` succeeded, stops a run older
 than `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS`, and removes what a crash left half made. Do not prune the containers with
@@ -586,6 +587,9 @@ run, so an edit applies to the next one.
 
 **Around it:**
 
+- `DOCKER_NETWORK` is a network of its own for the agents. It holds only what agents need: forge, and
+  the LLM gateway if one is used. Never put the database in it, and never use Docker's `host` network:
+  agents of every organization run repository code there, and can reach everything in it.
 - The network exists before the controller starts, and `FORGE_API_URL` works both from the controller
   and from a container in that network: agents get the same URL.
 - forge's `RUN_REQUESTED_TIMEOUT` is raised to a day. Runs wait in forge for a free slot, and the

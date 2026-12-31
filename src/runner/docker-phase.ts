@@ -1,6 +1,7 @@
 import { ContainerState, DockerContainer } from '../integrations/docker/docker.types';
 import { ACTIVE_STATES, DockerRun, RUNNING_PHASES } from '../helpers/constants';
 import { DockerRunState, RunPhase, WorkerFailure } from './runner.types';
+import { ContainerRole } from './runner.types';
 
 const { LABELS, ROLES }: typeof DockerRun = DockerRun;
 
@@ -14,6 +15,12 @@ export function isRunning(phase: RunPhase): boolean {
   const { [phase]: running }: Record<RunPhase, boolean> = RUNNING_PHASES;
 
   return running;
+}
+
+function hasRole({ labels }: DockerContainer, role: ContainerRole): boolean {
+  const matches: boolean = labels[LABELS.ROLE] === role;
+
+  return matches;
 }
 
 function neverStarted({ state }: DockerContainer): boolean {
@@ -41,12 +48,12 @@ export function groupRuns(containers: DockerContainer[]): DockerRunState[] {
   );
 
   const runs: DockerRunState[] = [...byRun].map(([runId, own]) => {
-    const prepare: DockerContainer | undefined = own.find(
-      ({ labels }) => labels[LABELS.ROLE] === ROLES.PREPARE,
+    const prepare: DockerContainer | undefined = own.find((container) =>
+      hasRole(container, ROLES.PREPARE),
     );
 
-    const agent: DockerContainer | undefined = own.find(
-      ({ labels }) => labels[LABELS.ROLE] === ROLES.AGENT,
+    const agent: DockerContainer | undefined = own.find((container) =>
+      hasRole(container, ROLES.AGENT),
     );
 
     const ticketId: string = own[0].labels[LABELS.TICKET_ID];

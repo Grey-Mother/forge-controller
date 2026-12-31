@@ -1,7 +1,7 @@
+import { Common, DockerDefaults, DockerRun, LLM_APIS } from './constants';
 import { isPositive, nonEmptyStr, positiveInt } from './env.validators';
 import { cleanEnv, makeValidator, str, BaseValidator } from 'envalid';
 import { isGithubOrg } from '../integrations/k8s/k8s.template';
-import { DockerRun } from './constants';
 import { isAbsolute } from 'path';
 
 // NOTE: without a tag, Docker would pull every tag of the image.
@@ -76,7 +76,7 @@ export interface DockerEnv {
 
 // NOTE: the default is given as input, since envalid does not check a default against the deadline.
 function dockerInput(): NodeJS.ProcessEnv {
-  const { AGENT_TIMEOUT = DockerRun.AGENT_TIMEOUT_DEFAULT }: NodeJS.ProcessEnv = process.env;
+  const { AGENT_TIMEOUT = DockerDefaults.AGENT_TIMEOUT }: NodeJS.ProcessEnv = process.env;
 
   return { ...process.env, AGENT_TIMEOUT };
 }
@@ -90,21 +90,21 @@ export function loadDockerEnv(deadlineSeconds: number): DockerEnv {
     DOCKER_NETWORK: nonEmptyStr(),
     DOCKER_FILES_DIR: absolutePath(),
     DOCKER_GITHUB_ORGANIZATIONS: organizations({ default: [] }),
-    DOCKER_PREFIX: namePrefix({ default: 'forge' }),
-    DOCKER_SOCKET_PATH: absolutePath({ default: '/var/run/docker.sock' }),
-    AGENT_PREPARE_MEMORY_MB: positiveInt({ default: 1024 }),
-    AGENT_MEMORY_MB: positiveInt({ default: 6144 }),
+    DOCKER_PREFIX: namePrefix({ default: DockerDefaults.DOCKER_PREFIX }),
+    DOCKER_SOCKET_PATH: absolutePath({ default: DockerDefaults.DOCKER_SOCKET_PATH }),
+    AGENT_PREPARE_MEMORY_MB: positiveInt({ default: DockerDefaults.AGENT_PREPARE_MEMORY_MB }),
+    AGENT_MEMORY_MB: positiveInt({ default: DockerDefaults.AGENT_MEMORY_MB }),
     AGENT_TIMEOUT: agentTimeout(),
-    GITHUB_HOST: nonEmptyStr({ default: 'github.com' }),
-    GITHUB_API_URL: str({ default: '' }),
-    GIT_AUTHOR_NAME: nonEmptyStr({ default: 'grey-mother-agent' }),
-    GIT_AUTHOR_EMAIL: nonEmptyStr({ default: 'grey-mother-agent@users.noreply.github.com' }),
-    LLM_API: str({ choices: ['auto', 'openai', 'anthropic'], default: 'auto' }),
-    LLM_BASE_URL: str({ default: '' }),
+    GITHUB_HOST: nonEmptyStr({ default: DockerDefaults.GITHUB_HOST }),
+    GITHUB_API_URL: str({ default: Common.EMPTY_STRING }),
+    GIT_AUTHOR_NAME: nonEmptyStr({ default: DockerDefaults.GIT_AUTHOR_NAME }),
+    GIT_AUTHOR_EMAIL: nonEmptyStr({ default: DockerDefaults.GIT_AUTHOR_EMAIL }),
+    LLM_API: str({ choices: LLM_APIS, default: DockerDefaults.LLM_API }),
+    LLM_BASE_URL: str({ default: Common.EMPTY_STRING }),
     // NOTE: a secret, so no log or error may print it.
-    LLM_API_KEY: str({ default: '' }),
-    LLM_MODEL: str({ default: '' }),
-    LLM_MODEL_OPTIONS: str({ default: '' }),
+    LLM_API_KEY: str({ default: Common.EMPTY_STRING }),
+    LLM_MODEL: str({ default: Common.EMPTY_STRING }),
+    LLM_MODEL_OPTIONS: str({ default: Common.EMPTY_STRING }),
   });
 
   return docker;

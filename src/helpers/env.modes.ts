@@ -1,6 +1,6 @@
+import { Common, RunnerBackend, RunPolling, RunQueue } from './constants';
 import { cleanEnv, makeValidator, str, BaseValidator } from 'envalid';
 import { nonEmptyStr, timerMs } from './env.validators';
-import { RunnerBackend, RunQueue } from './constants';
 import dotenv from 'dotenv';
 
 // NOTE: here, since env.ts imports this file and both must read the values of .env.
@@ -44,9 +44,9 @@ interface Modes {
 const modes: Modes = cleanEnv(process.env, {
   RUN_QUEUE: str({ choices: Object.values(RunQueue), default: RunQueue.KAFKA }),
   RUNNER_BACKEND: runnerBackend({ default: RunnerBackend.KUBERNETES }),
-  RUN_POLL_INTERVAL_MS: timerMs({ default: 5000 }),
+  RUN_POLL_INTERVAL_MS: timerMs({ default: RunPolling.RUN_POLL_INTERVAL_MS_DEFAULT }),
   // NOTE: a secret, so no log or error may print it.
-  CONTROLLER_TOKEN: POLL_REQUESTED ? nonEmptyStr() : str({ default: '' }),
+  CONTROLLER_TOKEN: POLL_REQUESTED ? nonEmptyStr() : str({ default: Common.EMPTY_STRING }),
 });
 
 function isPolling(): boolean {

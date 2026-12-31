@@ -86,6 +86,31 @@ export const WorkerJob = {
   RUN_CODE_RULE: '64 lower-case hex characters',
 } as const;
 
+// NOTE: Node fires a longer timer at once.
+export const MAX_TIMER_MS: number = 2_147_483_647;
+
+// NOTE: for a setting the chosen mode never reads; see env.ts.
+export const UnusedEnv = {
+  KAFKA: {
+    HOST: { default: '' },
+    ACKS: { default: 1 },
+    BASE_GROUP_ID: { default: '' },
+    SESSION_TIMEOUT: { default: 30_000 },
+    IDLE_HEARTBEAT_INTERVAL: { default: 10_000 },
+    STATION_REQUESTED_TOPIC: { default: '' },
+    STATION_COMMANDS_TOPIC: { default: '' },
+  },
+  K8S: {
+    NAMESPACE: { default: '' },
+    IN_CLUSTER: { default: false },
+    MANAGED_BY_LABEL: { default: '' },
+    LABEL_PREFIX: { default: '' },
+    JOB_TTL_AFTER_FINISHED_SECONDS: { default: 0 },
+    JOB_TEMPLATE_PATH: { default: '' },
+    REQUEST_TIMEOUT_MS: { default: 10_000 },
+  },
+};
+
 export const RunQueue = {
   KAFKA: 'kafka',
   POLL: 'poll',
@@ -97,6 +122,7 @@ export const RunnerBackend = {
 } as const;
 
 export const RunPolling = {
+  RUN_POLL_INTERVAL_MS_DEFAULT: 5000,
   // NOTE: longer lists would not fit in the query string of one request.
   MAX_SENT_RUNS: 100,
   // NOTE: before the backend (5), which a flow in progress may still be using.
@@ -113,15 +139,44 @@ export const Docker = {
   PULL_TIMEOUT_MS: 900_000,
 } as const;
 
+// NOTE: each is the default of the variable with its name.
+export const DockerDefaults = {
+  DOCKER_PREFIX: 'forge',
+  DOCKER_SOCKET_PATH: '/var/run/docker.sock',
+  AGENT_PREPARE_MEMORY_MB: 1024,
+  AGENT_MEMORY_MB: 6144,
+  AGENT_TIMEOUT: '2700',
+  GITHUB_HOST: 'github.com',
+  GIT_AUTHOR_NAME: 'grey-mother-agent',
+  GIT_AUTHOR_EMAIL: 'grey-mother-agent@users.noreply.github.com',
+  LLM_API: 'auto',
+};
+
+export const LLM_APIS: string[] = ['auto', 'openai', 'anthropic'];
+
+// NOTE: the names in DOCKER_FILES_DIR; they are the chart's Secret and ConfigMap names.
+export const DockerFiles = {
+  GITHUB_APP: 'github-app',
+  CONTEXT: 'org-context',
+  CONFIG: 'agent',
+  ENV: 'agent-env',
+  ENCODING: 'utf8',
+  MISSING_CODE: 'ENOENT',
+} as const;
+
 export const DockerRun = {
   IMAGE_WITH_TAG: /(:[\w][\w.-]{0,127}|@sha256:[0-9a-f]{64})$/,
   PREFIX_PATTERN: /^[a-z0-9][a-z0-9-]{0,30}$/,
-  AGENT_TIMEOUT_DEFAULT: '2700',
   // NOTE: the user of the agent image; the controller must be the same one to share files with it.
   USER_ID: 1000,
   USER: '1000:1000',
   ROOT_USER: '0:0',
   NO_NETWORK: 'none',
+  ALL_CAPABILITIES: 'ALL',
+  CHOWN_CAPABILITY: 'CHOWN',
+  NO_NEW_PRIVILEGES: 'no-new-privileges',
+  NO_RESTART: 'no',
+  CHOWN_COMMAND: 'chown',
   BYTES_PER_MB: 1024 * 1024,
   LABELS: {
     OWNER: 'forge.owner',

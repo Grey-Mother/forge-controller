@@ -1,11 +1,12 @@
+import { loadYaml, V1Container, V1Job, V1VolumeMount } from '@kubernetes/client-node';
 import { dockerSettings, filesFolder, githubApp, stationRequest } from '../utils/docker-run';
 import { ContainerSpec, DockerSettings, RunSpec } from '../../src/runner/runner.types';
 import { FolderMount, Mount } from '../../src/integrations/docker/docker.types';
 import { ContainerBody } from '../../src/integrations/docker/docker.types';
 import { readRunFiles, verifyFiles } from '../../src/runner/docker-files';
-import { loadYaml, V1Container, V1Job, V1VolumeMount } from '@kubernetes/client-node';
 import { StationRequested } from '../../src/runner/station.message';
 import { buildRunSpec } from '../../src/runner/docker-spec';
+import { RunFiles } from '../../src/runner/runner.types';
 import { chmodSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { vi } from 'vitest';
@@ -33,11 +34,8 @@ describe('The containers of a Docker run', function () {
   let request: StationRequested;
 
   async function specOf(settings: DockerSettings): Promise<RunSpec> {
-    const spec: RunSpec = buildRunSpec(
-      request,
-      settings,
-      await readRunFiles(settings.docker, request),
-    );
+    const files: RunFiles = await readRunFiles(settings.docker, request);
+    const spec: RunSpec = buildRunSpec(request, settings, files);
 
     return spec;
   }

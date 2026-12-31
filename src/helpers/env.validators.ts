@@ -1,4 +1,5 @@
 import { makeValidator, BaseValidator } from 'envalid';
+import { MAX_TIMER_MS } from './constants';
 
 export function isPositive(value: number): boolean {
   const positive: boolean = value > 0;
@@ -16,9 +17,7 @@ export const positiveInt: BaseValidator<number> = makeValidator<number>((input: 
   return coerced;
 });
 
-// NOTE: 0 would loop with no pause or mean "no timeout"; Node fires a longer timer at once.
-const MAX_TIMER_MS: number = 2_147_483_647;
-
+// NOTE: 0 would loop with no pause or mean "no timeout".
 export const timerMs: BaseValidator<number> = makeValidator<number>((input: string): number => {
   const coerced: number = Number(input);
 
