@@ -36,16 +36,8 @@ const nonNegativeInt = makeValidator<number>((input: string): number => {
 });
 
 // NOTE: a fallback only for a setting the chosen mode never reads; otherwise it stays required.
-function fallbacksWhen<T>(unused: boolean, values: T): Partial<T> {
-  const fallbacks: Partial<T> = unused ? values : {};
-
-  return fallbacks;
-}
-
-const polling: boolean = isPolling();
-const docker: boolean = isDocker();
-const kafka: Partial<typeof UnusedEnv.KAFKA> = fallbacksWhen(polling, UnusedEnv.KAFKA);
-const k8s: Partial<typeof UnusedEnv.K8S> = fallbacksWhen(docker, UnusedEnv.K8S);
+const kafka: Partial<typeof UnusedEnv.KAFKA> = isPolling() ? UnusedEnv.KAFKA : {};
+const k8s: Partial<typeof UnusedEnv.K8S> = isDocker() ? UnusedEnv.K8S : {};
 
 // NOTE: `env` takes its type from the validators; a bad or missing value stops the process at import.
 const env = cleanEnv(process.env, {

@@ -356,6 +356,12 @@ describe('DockerWorkers', function () {
   describe('clear', function () {
     const REMOVED_LOG: string = 'Removed an older run of the ticket';
 
+    function isVolumeCreate(call: string): boolean {
+      const matches: boolean = call === 'POST /volumes/create';
+
+      return matches;
+    }
+
     let older: StationRequested;
     let olderNames: string[];
     let stop: AbortController;
@@ -428,29 +434,52 @@ describe('DockerWorkers', function () {
 
     it('should not remove a run that starts while it waits for the lock', async function () {
       const newer: StationRequested = stationRequest({ ticket_id: request.ticket_id });
-      const first: StationRequested = stationRequest();
-      const start: Promise<StationJobResult> = workers.createForStation(first);
+      const hold: PromiseWithResolvers<undefined> = Promise.withResolvers<undefined>();
 
-      // NOTE: from here the first start holds the lock, so the newer one is ahead of the removal.
-      await vi.waitFor(() => expect(docker.calls).toContain('POST /volumes/create'), {
+      docker.intercept = (call) => (isVolumeCreate(call) ? hold.promise : undefined);
+
+      const start: Promise<StationJobResult> = workers.createForStation(newer);
+
+      // NOTE: from here the newer start holds the lock and has no containers yet.
+      await vi.waitFor(() => expect(docker.calls.some(isVolumeCreate)).toBe(true), { interval: 1 });
+      docker.calls = [];
+
+      const clearing: Promise<void> = workers.clear(run, stop.signal);
+
+      await vi.waitFor(() => expect(docker.calls).toContain('GET /containers/json'), {
         interval: 1,
       });
 
-      const newerStart: Promise<StationJobResult> = workers.createForStation(newer);
+      hold.resolve(undefined);
+      await Promise.all([start, clearing]);
 
-      docker.intercept = async (call): Promise<undefined> => {
-        if (call === 'POST /containers/create') await listed;
+      expect([...docker.containers.keys()]).toEqual([
+        `forge-${newer.run_id}-agent`,
+        `forge-${newer.run_id}-prepare`,
+      ]);
+    });
+
+    it('should not count or log a run that something else removed first', async function () {
+      const removing: Promise<string[]> = workers.deleteRunning(older.run_id);
+
+      await Promise.all([removing, workers.clear(run, stop.signal)]);
+
+      expectNothingLeft();
+      await expect(olderJobsDeleted()).resolves.toBe(deleted);
+      expect(logger.info).not.toHaveBeenCalled();
+    });
+
+    it('should leave the next older run when it is stopped during a removal', async function () {
+      const second: StationRequested = stationRequest({ ticket_id: request.ticket_id });
+      const reason: Error = new Error('stopped');
+
+      await workers.createForStation(second);
+      docker.intercept = (call): undefined => {
+        if (call.endsWith('/stop')) stop.abort(reason);
       };
 
-      const listed: Promise<void> = vi.waitFor(
-        () => expect(docker.calls).toContain('GET /containers/json'),
-        { interval: 1 },
-      );
-
-      await Promise.all([start, newerStart, workers.clear(run, stop.signal)]);
-
-      expect(docker.containers.has(`forge-${older.run_id}-agent`)).toBe(false);
-      expect(docker.containers.has(`forge-${newer.run_id}-agent`)).toBe(true);
+      await expect(workers.clear(run, stop.signal)).rejects.toBe(reason);
+      expect(docker.containers.size).toBe(2);
     });
 
     it('should remove nothing once it is stopped', async function () {

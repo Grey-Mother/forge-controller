@@ -137,8 +137,8 @@ export class DockerWorkers implements StationConsumer {
     return labels;
   }
 
-  private async loadRuns(): Promise<DockerRunState[]> {
-    const labels: Labels = this.ownLabels();
+  private async loadRuns(extra: Labels = {}): Promise<DockerRunState[]> {
+    const labels: Labels = { ...this.ownLabels(), ...extra };
     const containers: DockerContainer[] = await this.client.listContainers(labels);
     const runs: DockerRunState[] = groupRuns(containers);
 
@@ -147,9 +147,8 @@ export class DockerWorkers implements StationConsumer {
 
   private async listOlder({ ticketId, runId }: RunRequest): Promise<DockerRunState[]> {
     const id: string = runId.toLowerCase();
-    const labels: Labels = { ...this.ownLabels(), [LABELS.TICKET_ID]: ticketId.toLowerCase() };
-    const containers: DockerContainer[] = await this.client.listContainers(labels);
-    const runs: DockerRunState[] = groupRuns(containers);
+    const ofTicket: Labels = { [LABELS.TICKET_ID]: ticketId.toLowerCase() };
+    const runs: DockerRunState[] = await this.loadRuns(ofTicket);
     const older: DockerRunState[] = runs.filter((run) => run.runId !== id);
 
     return older;
