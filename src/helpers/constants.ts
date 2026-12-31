@@ -59,6 +59,10 @@ export const Commands = {
   ],
 } as const;
 
+export const OlderJobWait = {
+  POLL_INTERVAL_MS: 2000,
+} as const;
+
 export const WorkerJob = {
   // NOTE: the job-name label Kubernetes puts on the pod caps the Job name at 63 characters.
   NAME_MAX_LENGTH: 63,

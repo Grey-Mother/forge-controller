@@ -31,6 +31,12 @@ export interface JobCreatorConfig {
   defaultModel: () => string;
 }
 
+export interface OlderJobsConfig {
+  maxWaitMs: number;
+}
+
+export type OlderJobsOutcome = 'gone' | 'timeout' | 'aborted' | 'failed';
+
 export interface CommandConsumerOptions {
   topic: string;
   jobs: Pick<JobsRepository, 'deleteRunning'>;

@@ -10,6 +10,8 @@ const Names = {
   MESSAGES_MALFORMED: 'forge_runner_messages_malformed_total',
   FLOW_FAILURES: 'forge_runner_flow_failures_total',
   COMMANDS: 'forge_runner_commands_total',
+  OLDER_JOBS_DELETED: 'forge_runner_older_jobs_deleted_total',
+  OLDER_JOB_WAIT_SECONDS: 'forge_runner_older_job_wait_seconds',
 } as const;
 
 // global: no room under max_workers. k8s: the running-Job count failed (Kubernetes API).
@@ -72,6 +74,22 @@ export const commandsCounter: Counter =
     name: Names.COMMANDS,
     help: 'Station commands handled, labelled with the command type and its result',
     labelNames: ['type', 'result'],
+  });
+
+export const olderJobsDeletedCounter: Counter =
+  (register.getSingleMetric(Names.OLDER_JOBS_DELETED) as Counter) ||
+  new Counter({
+    name: Names.OLDER_JOBS_DELETED,
+    help: 'Running worker Jobs deleted because a new run of their ticket was requested',
+  });
+
+export const olderJobWaitHistogram: Histogram =
+  (register.getSingleMetric(Names.OLDER_JOB_WAIT_SECONDS) as Histogram) ||
+  new Histogram({
+    name: Names.OLDER_JOB_WAIT_SECONDS,
+    help: "Time in seconds a request waited for its ticket's older worker Jobs to be gone, labelled gone, timeout, aborted or failed",
+    labelNames: ['outcome'],
+    buckets: [1, 5, 15, 30, 60, 90, 120, 150, 300],
   });
 
 for (const labels of Commands.OUTCOMES) commandsCounter.inc(labels, 0);
