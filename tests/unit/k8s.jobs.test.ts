@@ -540,6 +540,34 @@ describe('JobsRepository', function () {
     });
   });
 
+  describe('by ticket', function () {
+    it.each([
+      { label: 'a lower-case', format: (id: string): string => id },
+      { label: 'an upper-case', format: (id: string): string => id.toUpperCase() },
+    ])('should list by both labels for $label ticket id', async function ({ format }) {
+      const ticketId: string = randomUUID();
+      const found: V1Job[] = [job('a')];
+      const given: string = format(ticketId);
+
+      api.listNamespacedJob.mockResolvedValue({ items: found });
+
+      await expect(jobs.listByTicket(given)).resolves.toEqual(found);
+      expect(api.listNamespacedJob).toHaveBeenCalledExactlyOnceWith({
+        namespace: NAMESPACE,
+        labelSelector: `${PREFIX}/managed-by=${MANAGED_BY},${PREFIX}/ticket-id=${ticketId}`,
+      });
+    });
+
+    it('should throw a failed list', async function () {
+      const ticketId: string = randomUUID();
+      const failure: ApiException<string> = apiError(500);
+
+      api.listNamespacedJob.mockRejectedValue(failure);
+
+      await expect(jobs.listByTicket(ticketId)).rejects.toBe(failure);
+    });
+  });
+
   describe('countRunning', function () {
     it('should count managed Jobs that are neither Complete nor Failed', async function () {
       api.listNamespacedJob.mockResolvedValue({

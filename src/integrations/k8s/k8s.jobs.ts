@@ -247,6 +247,18 @@ export class JobsRepository {
     return jobs;
   }
 
+  // NOTE: always both labels, as in listByRun.
+  async listByTicket(ticketId: string): Promise<V1Job[]> {
+    const selector: string = selectorFor({
+      [this.labels.MANAGED_BY]: this.managedBy,
+      [this.labels.TICKET_ID]: ticketId.toLowerCase(),
+    });
+
+    const jobs: V1Job[] = await this.list(selector);
+
+    return jobs;
+  }
+
   // NOTE: a Job already gone (404) counts as deleted; the first other error stops and is thrown.
   async deleteRunning(runId: string): Promise<string[]> {
     const jobs: V1Job[] = await this.listByRun(runId);
