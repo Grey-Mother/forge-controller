@@ -81,4 +81,6 @@ export interface DockerCall {
   // NOTE: statuses besides 2xx that count as done.
   accepts?: number[];
   responseType?: 'json' | 'stream';
+  // NOTE: ends the call early, besides its timeout.
+  stop?: AbortSignal;
 }

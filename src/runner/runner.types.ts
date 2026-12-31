@@ -135,8 +135,13 @@ export interface WorkerRun {
   failure?: WorkerFailure;
 }
 
+export interface PolledWorkers extends Pick<JobsRepository, 'deleteRunning' | 'listRuns'> {
+  // NOTE: only for a backend whose start can take minutes, so a shutdown does not wait for it.
+  stopStarts?(): void;
+}
+
 export interface RunPollerOptions {
-  workers: { listRuns(): Promise<WorkerRun[]> } & Pick<JobsRepository, 'deleteRunning'>;
+  workers: PolledWorkers;
   forgeApi: Pick<ForgeApiClient, 'getControllerRuns' | 'reportRunFailed'>;
   flow: StationFlow;
   token: string;
@@ -146,7 +151,7 @@ export interface RunPollerOptions {
 
 // NOTE: what the queue needs from Kubernetes or Docker, so neither queue knows which one runs.
 export interface WorkerBackend {
-  jobs: Pick<JobsRepository, 'deleteRunning' | 'countRunning' | 'listRuns'>;
+  jobs: PolledWorkers & Pick<JobsRepository, 'countRunning'>;
   jobCreator: StationFlowDeps['jobCreator'];
   olderJobs: StationFlowDeps['olderJobs'];
   capacity: CapacityGate;

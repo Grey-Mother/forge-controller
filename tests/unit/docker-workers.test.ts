@@ -521,6 +521,36 @@ describe('DockerWorkers', function () {
     });
   });
 
+  describe('stopStarts', function () {
+    it('should stop a pull in progress and make nothing', async function () {
+      docker.images.clear();
+      docker.pullEnds = false;
+
+      const start: Promise<StationJobResult> = workers.createForStation(request);
+
+      await vi.waitFor(() => expect(docker.calls.some(isPull)).toBe(true), { interval: 1 });
+      workers.stopStarts();
+
+      await expect(start).rejects.toMatchObject({
+        message: 'Docker POST /images/create failed: stopped before it finished',
+      });
+
+      expectNothingLeft();
+    });
+
+    it('should not start a run whose image was ready as the shutdown began', async function () {
+      docker.intercept = (call): undefined => {
+        if (call.startsWith('GET /images/')) workers.stopStarts();
+      };
+
+      await expect(workers.createForStation(request)).rejects.toThrow(
+        'controller is shutting down',
+      );
+
+      expect(changes()).toEqual([]);
+    });
+  });
+
   describe('watch', function () {
     beforeEach(async function () {
       await workers.createForStation(request);

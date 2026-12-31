@@ -43,11 +43,16 @@ export class DockerWorkers implements StationConsumer {
     this.watching = this.watch();
   }
 
-  // NOTE: agents keep running; the next start finds them in Docker.
-  async close(): Promise<void> {
+  // NOTE: the poller calls it before it waits for its flows, since a pull can take many minutes.
+  stopStarts(): void {
     const reason: Error = new Error('controller is shutting down');
 
     this.stopping.abort(reason);
+  }
+
+  // NOTE: agents keep running; the next start finds them in Docker.
+  async close(): Promise<void> {
+    this.stopStarts();
     await this.watching;
     await this.lock;
   }
@@ -186,10 +191,13 @@ export class DockerWorkers implements StationConsumer {
     if (present) return;
 
     logger.info({ image }, 'Pulling the agent image');
-    await this.client.pullImage(image);
+    await this.client.pullImage(image, this.stopping.signal);
   }
 
   private async start(spec: RunSpec): Promise<boolean> {
+    // NOTE: a shutdown may have begun during the pull or the wait for the lock.
+    this.stopping.signal.throwIfAborted();
+
     const runs: WorkerRun[] = await this.listRuns();
 
     if (runs.some(({ runId }) => runId === spec.runId)) return false;

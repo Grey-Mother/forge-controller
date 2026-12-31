@@ -6,6 +6,7 @@ import { GATEWAY_ROLE, PLAN_ROLE, StationFlow } from './station.consumer';
 import { WorkerFailure, WorkerRun } from './runner.types';
 import { parseStationRequest } from './station.message';
 import { RunPolling } from '../helpers/constants';
+import { isString } from '../helpers/guards';
 import { logger } from '../helpers/logger';
 import { defaultSleep } from './sleep';
 import { randomUUID } from 'crypto';
@@ -18,7 +19,7 @@ function runIdOf({ run_id: runId }: StationRequested): string {
 
 function entryRunId(entry: unknown): string | undefined {
   const { run_id: runId }: { run_id?: unknown } = Object(entry);
-  const id: string | undefined = typeof runId === 'string' ? runId : undefined;
+  const id: string | undefined = isString(runId) ? runId : undefined;
 
   return id;
 }
@@ -50,8 +51,9 @@ class RunLane {
 
     const waiting: StationRequested[] = own.filter((request) => {
       const runId: string = runIdOf(request);
+      const isNew: boolean = !known.has(runId);
 
-      return !known.has(runId);
+      return isNew;
     });
 
     const [next]: StationRequested[] = waiting.toSorted((a, b) => this.turn(a) - this.turn(b));
@@ -128,6 +130,7 @@ export class RunPoller implements StationConsumer {
     const reason: Error = new Error('controller is shutting down');
 
     this.stopping.abort(reason);
+    this.options.workers.stopStarts?.();
     await this.polling;
 
     for (const lane of this.lanes) await lane.idle();

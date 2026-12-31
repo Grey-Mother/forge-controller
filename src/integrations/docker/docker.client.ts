@@ -48,7 +48,9 @@ function labelFilter(labels: Labels): string {
   return filter;
 }
 
-function noAnswerReason(err: unknown, timeoutMs: number): string {
+function noAnswerReason(err: unknown, timeoutMs: number, stop?: AbortSignal): string {
+  if (stop?.aborted) return 'stopped before it finished';
+
   const failure: string = err instanceof Error ? err.message : String(err);
   const reason: string = isCancelled(err) ? `no answer within ${timeoutMs}ms` : failure;
 
@@ -95,14 +97,17 @@ export class DockerClient {
   }
 
   async inspectNetwork(name: string): Promise<void> {
-    await this.call({ method: 'GET', path: `/networks/${encodeURIComponent(name)}` });
+    const id: string = encodeURIComponent(name);
+
+    await this.call({ method: 'GET', path: `/networks/${id}` });
   }
 
   async listContainers(labels: Labels): Promise<DockerContainer[]> {
+    const filters: string = labelFilter(labels);
     const { data }: AxiosResponse<ContainerSummary[]> = await this.call({
       method: 'GET',
       path: '/containers/json',
-      params: { all: true, filters: labelFilter(labels) },
+      params: { all: true, filters },
     });
 
     // NOTE: only the inspect call has the exit code, the out-of-memory flag and the times.
@@ -192,10 +197,11 @@ export class DockerClient {
   }
 
   async listVolumes(labels: Labels): Promise<DockerVolume[]> {
+    const filters: string = labelFilter(labels);
     const { data }: AxiosResponse<VolumeList> = await this.call({
       method: 'GET',
       path: '/volumes',
-      params: { filters: labelFilter(labels) },
+      params: { filters },
     });
 
     const volumes: DockerVolume[] = (data.Volumes ?? []).map(({ Name, Labels: own }) => ({
@@ -227,13 +233,14 @@ export class DockerClient {
   }
 
   // NOTE: a pull answers 200 before it starts, so its failure is only in the stream.
-  async pullImage(image: string): Promise<void> {
+  async pullImage(image: string, stop: AbortSignal): Promise<void> {
     const call: DockerCall = {
       method: 'POST',
       path: '/images/create',
       params: { fromImage: image },
       timeoutMs: Docker.PULL_TIMEOUT_MS,
       responseType: 'stream',
+      stop,
     };
 
     const { data }: AxiosResponse<Readable> = await this.call(call);
@@ -255,7 +262,7 @@ export class DockerClient {
 
       return error;
     } catch (err) {
-      const reason: string = noAnswerReason(err, Docker.PULL_TIMEOUT_MS);
+      const reason: string = noAnswerReason(err, Docker.PULL_TIMEOUT_MS, call.stop);
 
       throw new DockerError(call, reason);
     }
@@ -276,8 +283,9 @@ export class DockerClient {
   }
 
   private async send(call: DockerCall, timeoutMs: number): Promise<AxiosResponse> {
-    const { method, path, params, body, responseType = 'json' }: DockerCall = call;
-    const signal: AbortSignal = AbortSignal.timeout(timeoutMs);
+    const { method, path, params, body, responseType = 'json', stop }: DockerCall = call;
+    const timeout: AbortSignal = AbortSignal.timeout(timeoutMs);
+    const signal: AbortSignal = stop ? AbortSignal.any([stop, timeout]) : timeout;
 
     try {
       const response: AxiosResponse = await this.http.request({
@@ -292,7 +300,7 @@ export class DockerClient {
       return response;
     } catch (err) {
       // NOTE: no cause: axios keeps the request body, so the secrets, on its error.
-      const reason: string = noAnswerReason(err, timeoutMs);
+      const reason: string = noAnswerReason(err, timeoutMs, stop);
 
       throw new DockerError(call, reason);
     }

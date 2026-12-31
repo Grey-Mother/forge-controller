@@ -167,7 +167,7 @@ describe('DockerClient', function () {
       label: 'a pull',
       ms: 900_000,
       call: () => 'POST /images/create',
-      act: () => client.pullImage(IMAGE),
+      act: () => client.pullImage(IMAGE, new AbortController().signal),
     },
   ])('should give up on $label after $ms ms', async function ({ ms, call, act }) {
     const timeout: MockInstance = vi
@@ -177,6 +177,7 @@ describe('DockerClient', function () {
     await expect(act()).rejects.toMatchObject({
       message: `Docker ${call()} failed: no answer within ${ms}ms`,
     });
+
     expect(timeout).toHaveBeenCalledExactlyOnceWith(ms);
   });
 
@@ -201,8 +202,23 @@ describe('DockerClient', function () {
   describe('images', function () {
     it('should pull an image that is missing', async function () {
       await expect(client.hasImage(IMAGE)).resolves.toBe(false);
-      await client.pullImage(IMAGE);
+      await client.pullImage(IMAGE, new AbortController().signal);
       await expect(client.hasImage(IMAGE)).resolves.toBe(true);
+    });
+
+    it('should stop a pull that is streaming, and say so', async function () {
+      const stop: AbortController = new AbortController();
+
+      docker.pullEnds = false;
+
+      const pull: Promise<void> = client.pullImage(IMAGE, stop.signal);
+
+      await vi.waitFor(() => expect(docker.images.has(IMAGE)).toBe(true), { interval: 1 });
+      stop.abort();
+
+      await expect(pull).rejects.toMatchObject({
+        message: 'Docker POST /images/create failed: stopped before it finished',
+      });
     });
 
     it.each([
@@ -225,7 +241,7 @@ describe('DockerClient', function () {
     ])('should reject a pull that $label', async function ({ answer, message }) {
       docker.intercept = () => answer;
 
-      await expect(client.pullImage(IMAGE)).rejects.toThrow(message);
+      await expect(client.pullImage(IMAGE, new AbortController().signal)).rejects.toThrow(message);
     });
   });
 });

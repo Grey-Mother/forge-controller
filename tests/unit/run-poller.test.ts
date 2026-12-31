@@ -49,6 +49,7 @@ describe('RunPoller', function () {
   let deleteRunning: Mock<(runId: string) => Promise<string[]>>;
   let createForStation: Mock<(message: StationRequested) => Promise<StationJobResult>>;
   let getControllerRuns: Mock<(ids: string[], token: string) => Promise<ControllerRuns>>;
+  let stopStarts: Mock<() => void>;
   let reportRunFailed: Mock<(report: FailedRunReport) => Promise<void>>;
   let getBudget: Mock<() => Promise<{ allowed: boolean }>>;
 
@@ -130,7 +131,7 @@ describe('RunPoller', function () {
 
   async function start(flow: StationFlow = realFlow()): Promise<void> {
     poller = new RunPoller({
-      workers: { listRuns, deleteRunning },
+      workers: { listRuns, deleteRunning, stopStarts },
       forgeApi: { getControllerRuns, reportRunFailed },
       flow,
       token: TOKEN,
@@ -205,6 +206,7 @@ describe('RunPoller', function () {
 
     getControllerRuns = vi.fn(async () => answer);
     reportRunFailed = vi.fn(async () => {});
+    stopStarts = vi.fn();
     getBudget = vi.fn(async () => {
       calls.push('budget');
 
@@ -551,5 +553,21 @@ describe('RunPoller', function () {
     expect(createForStation).not.toHaveBeenCalled();
     expect(values[0].value).toBe(0);
     expect(rounds).toBe(1);
+  });
+
+  it('should end a start that is still in progress on close, and not count it', async function () {
+    const starting: PromiseWithResolvers<StationJobResult> = Promise.withResolvers();
+
+    createForStation.mockReturnValue(starting.promise);
+    stopStarts.mockImplementation(() => starting.reject(new Error('stopped')));
+    answer.requested = [request()];
+    await start();
+    await vi.waitFor(() => expect(createForStation).toHaveBeenCalledTimes(1), { interval: 1 });
+    await poller.close();
+
+    const { values }: Metric = await flowFailuresCounter.get();
+
+    expect(stopStarts).toHaveBeenCalledTimes(1);
+    expect(values[0].value).toBe(0);
   });
 });

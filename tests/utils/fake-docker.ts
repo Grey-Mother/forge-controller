@@ -96,6 +96,12 @@ function isString(value: unknown): value is string {
   return matches;
 }
 
+function isVolumeBody(body: object): body is VolumeBody {
+  const matches: boolean = 'Name' in body && 'Labels' in body;
+
+  return matches;
+}
+
 function known(names: Set<string>, name: string): FakeAnswer {
   const answer: FakeAnswer = names.has(name)
     ? { status: 200, body: {} }
@@ -116,6 +122,8 @@ export class FakeDocker {
   intercept: (call: string) => Answer | Promise<Answer> = () => undefined;
   // NOTE: the lines a pull streams.
   pull: string[] = ['{"status":"Pulling"}'];
+  // NOTE: false keeps a pull's stream open, as a slow download does.
+  pullEnds: boolean = true;
   chownExitCode: number = 0;
   private readonly server: Server = createServer((req, res) => void this.answer(req, res));
 
@@ -159,7 +167,11 @@ export class FakeDocker {
       own ?? this.handle(call, url.searchParams, text ? JSON.parse(text) : {});
 
     res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(isString(body) ? body : JSON.stringify(body));
+
+    const content: string = isString(body) ? body : JSON.stringify(body);
+
+    if (isPull(call) && !this.pullEnds) res.write(content);
+    else res.end(content);
   }
 
   private handle(call: string, query: URLSearchParams, body: ContainerBody): FakeAnswer {
@@ -203,7 +215,9 @@ export class FakeDocker {
     }
 
     if (isVolumeCreate(call)) {
-      const { Name, Labels }: VolumeBody = body as VolumeBody;
+      if (!isVolumeBody(body)) return { status: 400, body: { message: 'no name or labels' } };
+
+      const { Name, Labels }: VolumeBody = body;
 
       this.volumes.set(Name, Labels);
 
