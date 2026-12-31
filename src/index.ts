@@ -12,9 +12,11 @@ import { createStationFlow } from './runner/station.flow';
 import { createStationConsumer, GATEWAY_ROLE } from './runner/station.consumer';
 import { StationConsumerRole, StationConsumer } from './runner/runner.types';
 import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
+import { OlderJobsConfig } from './runner/runner.types';
 import { StationFlow, PLAN_ROLE } from './runner/station.consumer';
 import { createCommandConsumer } from './runner/command.consumer';
 import { JobCreator } from './runner/job-creator';
+import { OlderJobs } from './runner/older-jobs';
 import { RunCheck } from './runner/run-check';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
@@ -31,13 +33,18 @@ function jobCreatorConfig(): JobCreatorConfig {
   return config;
 }
 
-// NOTE: the station flow's collaborators, built only when the consumer is on.
-function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
+function createForgeApi(): ForgeApiClient {
   const forgeApi: ForgeApiClient = new ForgeApiClient({
     baseUrl: env.FORGE_API_URL,
     timeoutMs: env.FORGE_API_TIMEOUT_MS,
   });
 
+  return forgeApi;
+}
+
+// NOTE: the station flow's collaborators, built only when the consumer is on.
+function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
+  const forgeApi: ForgeApiClient = createForgeApi();
   const retry: TicketCheckConfig = { retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS };
   const ticketCheck: TicketCheck = new TicketCheck(forgeApi, retry);
   const budgetCheck: BudgetCheck | undefined = budgetCheckFor(
@@ -46,12 +53,15 @@ function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
   );
 
   const runCheck: RunCheck = new RunCheck(forgeApi, retry);
+  const wait: OlderJobsConfig = { maxWaitMs: env.RUNNER_OLDER_JOB_WAIT_MS };
+  const olderJobs: OlderJobs = new OlderJobs(jobs, wait);
   const config: JobCreatorConfig = jobCreatorConfig();
   const jobCreator: JobCreator = new JobCreator(jobs, config);
   const deps: StationFlowDeps = {
     ticketCheck,
     capacity,
     runCheck,
+    olderJobs,
     jobCreator,
     jobs,
     retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS,

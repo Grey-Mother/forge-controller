@@ -6,6 +6,7 @@ import type { MalformedReason } from './station.message';
 import type { BudgetCheck } from './budget-check';
 import type { JobCreator } from './job-creator';
 import type { CapacityGate } from './capacity';
+import type { OlderJobs } from './older-jobs';
 import type { RunCheck } from './run-check';
 import type { Sleep } from './sleep';
 
@@ -52,6 +53,7 @@ export interface StationFlowDeps {
   budgetCheck?: Pick<BudgetCheck, 'isAllowed'>;
   capacity: Pick<CapacityGate, 'waitForCapacity'>;
   runCheck: Pick<RunCheck, 'isOpen'>;
+  olderJobs: Pick<OlderJobs, 'clear'>;
   jobCreator: Pick<JobCreator, 'createForStation'>;
   jobs: Pick<JobsRepository, 'deleteRunning'>;
   // NOTE: the wait before the ticket and the budget are checked again after the budget said no.

@@ -14,6 +14,7 @@ import { RunRequest } from '../../src/runner/runner.types';
 import { JobCreator } from '../../src/runner/job-creator';
 import { ConflictError } from '../../src/helpers/errors';
 import { CapacityGate } from '../../src/runner/capacity';
+import { OlderJobs } from '../../src/runner/older-jobs';
 import { RunCheck } from '../../src/runner/run-check';
 import { jobName } from '../../src/runner/job-name';
 import { V1Job } from '@kubernetes/client-node';
@@ -48,6 +49,7 @@ describe('createStationFlow', function () {
   let sleep: Mock<(ms: number, signal?: AbortSignal) => Promise<void>>;
   let createForStation: Mock<(message: StationRequested) => Promise<StationJobResult>>;
   let isOpen: Mock<(request: RunRequest, signal: AbortSignal) => Promise<boolean>>;
+  let clear: Mock<(run: RunRequest, signal: AbortSignal) => Promise<void>>;
   let deleteRunning: Mock<(runId: string) => Promise<string[]>>;
   let flow: StationFlow;
 
@@ -63,6 +65,7 @@ describe('createStationFlow', function () {
       ticketCheck: { waitForTicket },
       capacity,
       runCheck: { isOpen },
+      olderJobs: { clear },
       jobCreator: { createForStation },
       jobs: { deleteRunning },
       retryIntervalMs: RETRY_INTERVAL_MS,
@@ -94,6 +97,7 @@ describe('createStationFlow', function () {
     sleep = vi.fn().mockResolvedValue(undefined);
     createForStation = vi.fn().mockResolvedValue({ name: 'gm-42-build-1', created: true });
     isOpen = vi.fn().mockResolvedValue(true);
+    clear = vi.fn().mockResolvedValue(undefined);
     deleteRunning = vi.fn().mockResolvedValue([]);
     flow = gatedFlow(sleep);
   });
@@ -234,6 +238,33 @@ describe('createStationFlow', function () {
     expect(createForStation).not.toHaveBeenCalled();
   });
 
+  it('should clear no older Job for a run that is not open', async function () {
+    isOpen.mockResolvedValue(false);
+
+    await expect(flow(message, ctx)).resolves.toBeUndefined();
+    expect(clear).not.toHaveBeenCalled();
+    expect(createForStation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'first', cleared: 0, counts: 0 },
+    { label: 'second', cleared: 1, counts: 1 },
+  ])(
+    'should reject and create nothing when the $label clear rejects',
+    async function ({ cleared, counts }) {
+      const error: Error = new Error('Kubernetes API unavailable');
+
+      for (let i: number = 0; i < cleared; i += 1) clear.mockResolvedValueOnce(undefined);
+
+      clear.mockRejectedValueOnce(error);
+
+      await expect(flow(message, ctx)).rejects.toBe(error);
+      expect(clear).toHaveBeenCalledTimes(cleared + 1);
+      expect(countRunning).toHaveBeenCalledTimes(counts);
+      expect(createForStation).not.toHaveBeenCalled();
+    },
+  );
+
   describe('with the budget check', function () {
     const NOT_ALLOWED: Budget = { allowed: false };
     const ALLOWED: Budget = { allowed: true };
@@ -257,6 +288,7 @@ describe('createStationFlow', function () {
         budgetCheck,
         capacity,
         runCheck: { isOpen },
+        olderJobs: { clear },
         jobCreator: { createForStation },
         jobs: { deleteRunning },
         retryIntervalMs: RETRY_INTERVAL_MS,
@@ -480,6 +512,7 @@ describe('createStationFlow', function () {
         ticketCheck: { waitForTicket },
         capacity,
         runCheck: { isOpen },
+        olderJobs: { clear },
         jobCreator,
         jobs,
         retryIntervalMs: RETRY_INTERVAL_MS,
@@ -610,6 +643,7 @@ describe('createStationFlow', function () {
         ticketCheck: { waitForTicket },
         capacity,
         runCheck,
+        olderJobs: { clear },
         jobCreator,
         jobs,
         retryIntervalMs: RETRY_INTERVAL_MS,
@@ -627,15 +661,18 @@ describe('createStationFlow', function () {
       checked = restartedFlow(sleep);
     });
 
-    it('should check the run before and after the capacity wait, and again after the create', async function () {
+    it('should clear the older Jobs after each run check that comes before the create', async function () {
       await checked(message, ctx);
 
       const [firstCheck, secondCheck, lastCheck]: number[] = getRun.mock.invocationCallOrder;
+      const [firstClear, secondClear]: number[] = clear.mock.invocationCallOrder;
       const order: number[] = [
         waitForTicket.mock.invocationCallOrder[0],
         firstCheck,
+        firstClear,
         countRunning.mock.invocationCallOrder[0],
         secondCheck,
+        secondClear,
         jobs.create.mock.invocationCallOrder[0],
         lastCheck,
       ];
@@ -643,6 +680,11 @@ describe('createStationFlow', function () {
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(getRun).toHaveBeenCalledTimes(3);
       expect(getRun).toHaveBeenCalledWith(ticketId, runId, REQUEST_ID, controller.signal);
+      expect(clear.mock.calls).toEqual([
+        [{ ticketId, runId, requestId: REQUEST_ID }, controller.signal],
+        [{ ticketId, runId, requestId: REQUEST_ID }, controller.signal],
+      ]);
+
       expect(jobs.deleteRunning).not.toHaveBeenCalled();
       expect([...jobs.store.keys()]).toEqual([name]);
     });
@@ -806,6 +848,194 @@ describe('createStationFlow', function () {
 
       controller.abort(reason);
       await stopped;
+      expect([...jobs.store.keys()]).toEqual([name]);
+    });
+  });
+
+  describe('with the real OlderJobs over in-memory Jobs whose pods stop slowly', function () {
+    const MAX_WAIT_MS: number = 5000;
+    const POLL_INTERVAL_MS: number = 2000;
+
+    let jobs: MemoryJobs;
+    let name: string;
+    let oldRunId: string;
+    let namesAtCreate: string[];
+    let taking: StationFlow;
+
+    // NOTE: a slot is free only while no Job runs, so a stale running Job holds the last one.
+    function takingFlow(sleepFn?: Sleep): StationFlow {
+      const capacity: CapacityGate = new CapacityGate(
+        jobs,
+        { maxWorkers: 1, retryIntervalMs: RETRY_INTERVAL_MS },
+        sleep,
+      );
+
+      const jobCreator: JobCreator = new JobCreator(jobs, {
+        ttlSecondsAfterFinished: 3600,
+        activeDeadlineSeconds: 3600,
+        defaultModel: (): string => 'claude-opus-5-5',
+      });
+
+      const wired: StationFlow = createStationFlow({
+        ticketCheck: { waitForTicket },
+        capacity,
+        runCheck: { isOpen },
+        olderJobs: new OlderJobs(jobs, { maxWaitMs: MAX_WAIT_MS }, sleepFn),
+        jobCreator,
+        jobs,
+        retryIntervalMs: RETRY_INTERVAL_MS,
+      });
+
+      return wired;
+    }
+
+    function addJob(jobTitle: string, labels: Record<string, string> = {}): void {
+      const job: V1Job = {
+        metadata: {
+          name: jobTitle,
+          uid: randomUUID(),
+          labels: {
+            [jobs.labels.MANAGED_BY]: 'runner-controller',
+            [jobs.labels.TICKET_ID]: ticketId,
+            [jobs.labels.RUN_ID]: oldRunId,
+            ...labels,
+          },
+        },
+      };
+
+      jobs.store.set(jobTitle, job);
+    }
+
+    beforeEach(function () {
+      jobs = memoryJobs('forge', { slowPods: true });
+      name = jobName({ runId, ticket: 'GM-42', station: 'build', attempt: 1 });
+      oldRunId = randomUUID();
+      namesAtCreate = [];
+
+      const create: (job: V1Job) => Promise<V1Job> = jobs.create.getMockImplementation()!;
+
+      jobs.create.mockImplementation(async (job: V1Job): Promise<V1Job> => {
+        namesAtCreate = [...jobs.store.keys()];
+
+        const created: V1Job = await create(job);
+
+        return created;
+      });
+
+      sleep.mockImplementation(async (): Promise<void> => jobs.podsExit());
+      taking = takingFlow(sleep);
+    });
+
+    it('should free the slot an older running Job holds, and create the Job once that one is gone', async function () {
+      addJob('old');
+
+      await expect(taking(message, ctx)).resolves.toBeUndefined();
+      expect(jobs.delete).toHaveBeenCalledExactlyOnceWith('old');
+      expect(sleep).toHaveBeenCalledExactlyOnceWith(POLL_INTERVAL_MS, controller.signal);
+      expect(jobs.countRunning).toHaveBeenCalledTimes(1);
+      expect(namesAtCreate).toEqual([]);
+      expect([...jobs.store.keys()]).toEqual([name]);
+    });
+
+    it('should wait for the Job a stop left terminating, then create the Job of the next run', async function () {
+      addJob('old');
+      await jobs.deleteRunning(oldRunId);
+      expect([...jobs.store.keys()]).toEqual(['old']);
+
+      await expect(taking(message, ctx)).resolves.toBeUndefined();
+      expect(jobs.delete).not.toHaveBeenCalled();
+      expect(sleep).toHaveBeenCalledExactlyOnceWith(POLL_INTERVAL_MS, controller.signal);
+      expect(namesAtCreate).toEqual([]);
+      expect([...jobs.store.keys()]).toEqual([name]);
+    });
+
+    it('should clear an older Job that starts during the capacity wait', async function () {
+      jobs.countRunning.mockImplementationOnce(async (): Promise<number> => {
+        addJob('late');
+
+        return 0;
+      });
+
+      await expect(taking(message, ctx)).resolves.toBeUndefined();
+      expect(jobs.delete).toHaveBeenCalledExactlyOnceWith('late');
+      expect(namesAtCreate).toEqual([]);
+      expect([...jobs.store.keys()]).toEqual([name]);
+    });
+
+    it.each([
+      {
+        label: 'of another ticket',
+        labels: (): Record<string, string> => ({ [jobs.labels.TICKET_ID]: randomUUID() }),
+      },
+      {
+        label: 'without the managed-by label',
+        labels: (): Record<string, string> => ({ [jobs.labels.MANAGED_BY]: 'someone-else' }),
+      },
+    ])('should neither delete nor wait for a Job $label', async function ({ labels }) {
+      jobs.countRunning.mockResolvedValue(0);
+      addJob('other', labels());
+
+      await expect(taking(message, ctx)).resolves.toBeUndefined();
+      expect(jobs.delete).not.toHaveBeenCalled();
+      expect(sleep).not.toHaveBeenCalled();
+      expect([...jobs.store.keys()]).toEqual(['other', name]);
+    });
+
+    it("should keep the run's own Job when the message is delivered again", async function () {
+      jobs.countRunning.mockResolvedValue(0);
+
+      await taking(message, ctx);
+      await expect(taking(message, ctx)).resolves.toBeUndefined();
+      expect(jobs.delete).not.toHaveBeenCalled();
+      expect([...jobs.store.keys()]).toEqual([name]);
+    });
+
+    it('should create nothing when the older Job outlives the limit', async function () {
+      addJob('old');
+      vi.useFakeTimers();
+      sleep.mockImplementation(async (ms: number): Promise<void> => {
+        vi.advanceTimersByTime(ms);
+      });
+
+      await expect(taking(message, ctx)).rejects.toMatchObject({ name: 'OlderJobsTimeoutError' });
+      expect(jobs.create).not.toHaveBeenCalled();
+      expect([...jobs.store.keys()]).toEqual(['old']);
+    });
+
+    it('should create nothing when the signal fires during the wait', async function () {
+      const reason: Error = new Error('rebalance');
+      // NOTE: the production sleep, which wraps the abort reason in an AbortError.
+      const waitingFlow: StationFlow = takingFlow();
+
+      addJob('old');
+
+      const handling: Promise<void> = waitingFlow(message, ctx);
+      const stopped: Promise<void> = expect(handling).rejects.toMatchObject({
+        name: 'AbortError',
+        cause: reason,
+      });
+
+      await vi.waitFor(() => expect(jobs.listByTicket).toHaveBeenCalledTimes(2));
+      controller.abort(reason);
+      await stopped;
+      expect(jobs.create).not.toHaveBeenCalled();
+    });
+
+    it('should delete what is left and wait for both when a retry follows a failed second delete', async function () {
+      const error: Error = new Error('Kubernetes API unavailable');
+      const remove: (job: string) => Promise<boolean> = jobs.delete.getMockImplementation()!;
+
+      addJob('first');
+      addJob('second');
+      jobs.delete.mockImplementationOnce(remove).mockRejectedValueOnce(error);
+
+      await expect(taking(message, ctx)).rejects.toBe(error);
+      expect(jobs.create).not.toHaveBeenCalled();
+      expect([...jobs.store.keys()]).toEqual(['first', 'second']);
+
+      await expect(taking(message, ctx)).resolves.toBeUndefined();
+      expect(jobs.delete.mock.calls).toEqual([['first'], ['second'], ['second']]);
+      expect(namesAtCreate).toEqual([]);
       expect([...jobs.store.keys()]).toEqual([name]);
     });
   });

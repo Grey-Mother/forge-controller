@@ -68,6 +68,19 @@ async function isRunOpen(
   return open;
 }
 
+// NOTE: clears only right after the run check says open; on an older answer it could delete a newer run's Job.
+async function claimTicket(
+  deps: StationFlowDeps,
+  run: RunRequest,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const open: boolean = await isRunOpen(deps, run, signal);
+
+  if (open) await deps.olderJobs.clear(run, signal);
+
+  return open;
+}
+
 // NOTE: after each budget wait the ticket and the run are checked again, since either may be gone by then.
 async function validate(
   deps: StationFlowDeps,
@@ -90,7 +103,7 @@ async function validate(
     }
 
     // NOTE: before the budget and capacity waits, since a Job left running may hold the slot they wait for.
-    const open: boolean = await isRunOpen(deps, run, signal);
+    const open: boolean = await claimTicket(deps, run, signal);
 
     if (!open) return false;
 
@@ -115,12 +128,12 @@ export function createStationFlow(deps: StationFlowDeps): StationFlow {
 
     await capacity.waitForCapacity(capacityWait);
 
-    // NOTE: again, since the run may have ended during the waits.
-    const open: boolean = await isRunOpen(deps, run, signal);
+    // NOTE: again, since the run may have ended or another of the ticket started during the waits.
+    const open: boolean = await claimTicket(deps, run, signal);
 
     if (!open) return;
 
-    // NOTE: an abort that lands as the run check answers must not start a worker no one will commit.
+    // NOTE: an abort that lands as the older Jobs are cleared must not start a worker no one will commit.
     signal.throwIfAborted();
 
     const result: StationJobResult = await jobCreator.createForStation(message);
