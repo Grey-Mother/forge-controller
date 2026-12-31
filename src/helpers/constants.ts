@@ -2,12 +2,14 @@ export const Headers = {
   X_REQUEST_ID: 'x-request-id',
   IDEMPOTENCY_KEY: 'idempotency-key',
   X_USER_ID: 'x-user-id',
+  AUTHORIZATION: 'authorization',
   CONTENT_TYPE: 'Content-Type',
 };
 
 export const ForgeApi = {
   // NOTE: GM-035's budget route; it takes X-Request-Id only, no X-User-Id.
   BUDGET_PATH: '/v1/budget',
+  CONTROLLER_RUNS_PATH: '/v1/controller/runs',
   // NOTE: any other status counts as ended, so one forge adds later cannot hold a partition.
   OPEN_RUN_STATUSES: ['requested', 'running'],
 } as const;
@@ -75,4 +77,14 @@ export const WorkerJob = {
   RUN_ID_PATTERN: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   RUN_CODE_PATTERN: /^[0-9a-f]{64}$/,
   RUN_CODE_RULE: '64 lower-case hex characters',
+} as const;
+
+export const RunQueue = {
+  KAFKA: 'kafka',
+  POLL: 'poll',
+} as const;
+
+export const RunnerBackend = {
+  KUBERNETES: 'kubernetes',
+  DOCKER: 'docker',
 } as const;
