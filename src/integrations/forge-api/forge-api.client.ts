@@ -125,16 +125,19 @@ export class ForgeApiClient {
     if (!ticket) return undefined;
 
     const { runs }: Ticket = ticket;
+    const id: string = runId.toLowerCase();
+    const matches: (value: unknown) => boolean = hasId(id);
+    const found: unknown = Array.isArray(runs) ? runs.find(matches) : null;
+
+    // NOTE: only this run is validated, so a bad entry of another run cannot hold the request.
+    if (found === undefined) return undefined;
 
     // NOTE: thrown, so a bad answer is asked again and never read as a missing run.
-    if (!isRuns(runs)) {
+    if (!isRun(found)) {
       logger.error({ ticketId, runId, requestId }, 'forge-api ticket has no valid runs');
 
       throw new ForgeApiError('forge-api ticket has no valid runs');
     }
-
-    const id: string = runId.toLowerCase();
-    const found: Run | undefined = runs.find((run: Run): boolean => run.id.toLowerCase() === id);
 
     return found;
   }
@@ -277,10 +280,14 @@ function isRun(value: unknown): value is Run {
   return run;
 }
 
-function isRuns(value: unknown): value is Run[] {
-  const runs: boolean = Array.isArray(value) && value.every(isRun);
+// NOTE: an entry without a string id matches no run.
+function hasId(id: string): (value: unknown) => boolean {
+  return (value: unknown): boolean => {
+    const matched: boolean =
+      isObject(value) && 'id' in value && isString(value.id) && value.id.toLowerCase() === id;
 
-  return runs;
+    return matched;
+  };
 }
 
 function isString(value: unknown): value is string {

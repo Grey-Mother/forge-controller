@@ -482,6 +482,7 @@ describe('ForgeApiClient.getRun', function () {
   it.each([
     { label: 'no runs', runs: (): object[] => [] },
     { label: 'only other runs', runs: (): object[] => [{ id: randomUUID(), status: 'running' }] },
+    { label: 'only an entry that is not a run', runs: (): unknown[] => [null] },
   ])('should resolve undefined when the ticket has $label', async function ({ runs }) {
     const given: unknown = runs();
     const ticket: object = ticketWith(given);
@@ -498,9 +499,25 @@ describe('ForgeApiClient.getRun', function () {
   });
 
   it.each([
+    { label: 'that is not an object', entry: (): unknown => null },
+    { label: 'without an id', entry: (): unknown => ({ status: 'running' }) },
+    { label: 'without a status', entry: (): unknown => ({ id: randomUUID() }) },
+  ])('should read the run beside an entry of another run $label', async function ({ entry }) {
+    const run: object = { id: runId, status: 'running' };
+    const other: unknown = entry();
+    const ticket: object = ticketWith([other, run]);
+
+    handler = reply(200, ticket);
+
+    const reading: Promise<unknown> = client().getRun(ticketId, runId, REQUEST_ID);
+
+    await expect(reading).resolves.toEqual(run);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
     { label: 'missing', runs: (): unknown => undefined },
     { label: 'not an array', runs: (): unknown => ({}) },
-    { label: 'an array with an entry that is not a run', runs: (): unknown => [null] },
     { label: 'without the status of the run', runs: (): unknown => [{ id: runId }] },
     { label: 'with a status that is no string', runs: (): unknown => [{ id: runId, status: 1 }] },
   ])('should reject with a ForgeApiError when runs is $label', async function ({ runs }) {
