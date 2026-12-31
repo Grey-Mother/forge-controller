@@ -9,6 +9,9 @@ budget and the running worker Jobs, then creates a worker Job in Kubernetes. It 
 commands, and deletes the worker Job of a run that is stopped. See the design doc
 "Factory — Runner Controller" for the full flow.
 
+Without Kafka and Kubernetes, as in a homelab, it can [poll forge](#polling-forge) for runs and
+[run the agents as Docker containers](#docker-backend) instead. Both are off by default.
+
 Built on [koa-backend-template](https://github.com/EdgeGamingGG/koa-backend-template): typed env via
 envalid, Pino logging, OpenAPI request validation, Prometheus metrics and graceful shutdown.
 
@@ -451,6 +454,148 @@ partition wait for it. Handling one twice is safe: the second time finds no runn
 
 Metrics: `forge_runner_commands_total{type,result}` (counter; `type` is `stop` or `unknown`).
 
+## Polling forge
+
+With `RUN_QUEUE=poll` the controller asks forge for runs and needs no Kafka: neither the station nor
+the command consumer is built. `RUNNER_STATION_CONSUMER_ENABLED=true` turns the poller on. It works
+with both backends.
+
+Every `RUN_POLL_INTERVAL_MS`, `src/runner/run-poller.ts`:
+
+1. Lists the runs its backend knows, and sends their ids to forge in
+   `GET /v1/controller/runs?running=<ids>`, with `CONTROLLER_TOKEN` as a bearer token.
+2. Removes the workers of the runs forge answers as `ended`. A stopped run arrives this way too.
+3. Reports a run as failed when its containers have finished and forge still has it open
+   (`PATCH /v1/tickets/{id}/runs/{run_id}`). An agent reports before it exits, so such a run died.
+   The reason holds only the container, its exit code, "out of memory" or the deadline. With
+   Kubernetes nothing is reported: forge's own timeout ends those runs.
+4. Starts the `requested` runs it does not know yet, through the same checks as a Kafka message:
+   ticket, run, budget and capacity. As with Kafka, runs on an AI plan and the others wait in two
+   separate lanes, one run at a time each.
+
+A malformed entry is logged, counted and skipped. A failed start is counted in
+`forge_runner_flow_failures_total` and tried again in a later poll, after the runs that did not
+fail. When forge does not answer, the next poll tries again.
+
+## Docker backend
+
+With `RUNNER_BACKEND=docker`, which needs `RUN_QUEUE=poll`, a run is two containers of the agent
+image: `prepare`, then `agent`. The controller uses no Kubernetes client and no Job template, and
+does not mount `/v1/k8s/*`. It needs Docker 25 or newer.
+
+**Access to the Docker socket is root access to the machine.** Whoever controls the controller
+controls the host. Agents never get the socket.
+
+- `src/integrations/docker/docker.client.ts`: the Docker Engine API over its Unix socket.
+- `src/runner/docker-spec.ts`: the containers of a run. They mirror the agent chart's Job template:
+  user 1000, no capabilities, no new privileges, a memory limit without swap.
+- `src/runner/docker-files.ts`: the operator's files for a run.
+- `src/runner/docker-phase.ts`: where a run is, from its containers alone.
+- `src/runner/docker-workers.ts`: starts, watches and removes runs.
+
+Containers are named `<prefix>-<run id>-prepare` and `-agent`, and the run's four volumes start with
+the same `<prefix>-<run id>`. A run that already has containers is never started again. Docker is the
+only record, so a restarted controller goes on with the runs it finds, and agents keep running while
+it is away.
+
+One worker per ticket holds here too: before a run starts, the ticket's other runs (the same
+`forge.ticket-id`) are stopped and removed, finished ones included. If that fails, the new run does
+not start, and a later poll tries again. A shutdown ends an image pull that is still going, and
+starts nothing after it.
+
+Every 2 seconds the controller starts the agent of a run whose `prepare` succeeded, stops a run older
+than `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS`, and removes what a crash left half made. Do not prune the containers with
+the label `forge.owner`: a finished run is then forgotten without a report. A finished run
+frees its slot at once, but its containers and volumes stay until forge lists it as ended.
+
+Limits:
+
+- Docker cannot limit the size of a run's volumes.
+- The short-lived GitHub token is on a normal volume, not in memory. It is removed with the run.
+- Images are pulled without a registry login: pull a private agent image by hand first.
+- A run that cannot start at all (a wrong image, an organization that is not listed) is not
+  reported. The controller logs why and keeps trying until forge gives up on the run.
+
+### What the homelab bundle must provide
+
+**Settings.** The variables with a default below may be left out.
+
+| Variable               | Default      | Description                                                                      |
+| ---------------------- | ------------ | -------------------------------------------------------------------------------- |
+| `RUN_QUEUE`            | `kafka`      | `kafka` or `poll`. The bundle sets `poll`.                                       |
+| `RUNNER_BACKEND`       | `kubernetes` | `kubernetes` or `docker`. The bundle sets `docker`.                              |
+| `RUN_POLL_INTERVAL_MS` | `5000`       | Milliseconds between two polls, at least 1.                                      |
+| `CONTROLLER_TOKEN`     | **required** | Secret. The same value as forge's `CONTROLLER_TOKEN`. Required only with `poll`. |
+
+With `RUNNER_BACKEND=docker`:
+
+| Variable                      | Default                                      | Description                                                                                             |
+| ----------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `AGENT_IMAGE`                 | **required**                                 | The agent image, with its tag or digest.                                                                |
+| `DOCKER_NETWORK`              | **required**                                 | An existing network the agents join.                                                                    |
+| `DOCKER_FILES_DIR`            | **required**                                 | Absolute path **on the host** of the folder below.                                                      |
+| `DOCKER_GITHUB_ORGANIZATIONS` | empty                                        | GitHub logins, separated by commas. Empty means one organization; any login means the "several" layout. |
+| `DOCKER_PREFIX`               | `forge`                                      | Name prefix and owner label. Two installs on one machine need different ones.                           |
+| `DOCKER_SOCKET_PATH`          | `/var/run/docker.sock`                       | The Docker socket, as the controller sees it.                                                           |
+| `AGENT_PREPARE_MEMORY_MB`     | `1024`                                       | Memory limit of `prepare`.                                                                              |
+| `AGENT_MEMORY_MB`             | `6144`                                       | Memory limit of `agent`.                                                                                |
+| `AGENT_TIMEOUT`               | `2700`                                       | Seconds an agent works before it stops itself. Must be below `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS`.      |
+| `GITHUB_HOST`                 | `github.com`                                 | The GitHub host.                                                                                        |
+| `GITHUB_API_URL`              | empty                                        | GitHub's API, when it is not the host's usual one.                                                      |
+| `GIT_AUTHOR_NAME`             | `grey-mother-agent`                          | Author of the agents' commits.                                                                          |
+| `GIT_AUTHOR_EMAIL`            | `grey-mother-agent@users.noreply.github.com` | Their email address.                                                                                    |
+| `LLM_API`                     | `auto`                                       | `auto`, `openai` or `anthropic`.                                                                        |
+| `LLM_BASE_URL`                | empty                                        | The LLM gateway. An install that uses only AI plans leaves the `LLM_` variables empty.                  |
+| `LLM_API_KEY`                 | empty                                        | Secret. The gateway's key.                                                                              |
+| `LLM_MODEL`                   | empty                                        | The model.                                                                                              |
+| `LLM_MODEL_OPTIONS`           | empty                                        | The model's options.                                                                                    |
+
+These [existing variables](#environment-variables) have no default and must be set too: `CLUSTER`,
+`APP_NAME`, `LOG_LEVEL`, `PORT`, `HTTP_TIMEOUT`, `SERVER_KEEP_ALIVE_TIMEOUT`,
+`SERVER_SHUTDOWN_TIMEOUT`, `SERVER_SHUTDOWN_DELAY`, `EXIT_ON_PROCESS_ERROR`,
+`ENABLE_DEBUG_ROUTES` (`false`), `RUNNER_MAX_WORKERS`, `RUNNER_RETRY_INTERVAL_MS`,
+`RUNNER_JOB_ACTIVE_DEADLINE_SECONDS`, `RUNNER_OLDER_JOB_WAIT_MS` (`150000`; Docker removes older
+runs at once, so nothing waits for it there), `RUNNER_STATION_CONSUMER_ENABLED` (`true`, or nothing is
+polled), `RUNNER_COMMAND_CONSUMER_ENABLED` (not used with `poll`), `RUNNER_BUDGET_CHECK_ENABLED`,
+`FORGE_API_URL` and `FORGE_API_TIMEOUT_MS`. The `KAFKA_*` and `K8S_*` variables are not needed.
+
+**Files.** `DOCKER_FILES_DIR` holds these; `<org>` is the login in lower case. They are read for every
+run, so an edit applies to the next one.
+
+| What                                                             | One organization | Several               | Goes to                          |
+| ---------------------------------------------------------------- | ---------------- | --------------------- | -------------------------------- |
+| GitHub App: `app-id`, `private-key.pem` and `org`. **Required.** | `github-app/`    | `github-app-<org>/`   | `prepare`, `/secrets/github-app` |
+| The organization's docs. Optional.                               | `org-context/`   | `org-context-<org>/`  | `prepare`, `/context`            |
+| Overrides of one agent type. Optional.                           | `agent-<type>/`  | `agent-<type>.<org>/` | `agent`, `/config`               |
+| Extra env for every run, `KEY=VALUE` lines. Optional.            | `agent-env`      | `agent-env`           | `agent`'s env                    |
+| Extra env for one organization, `KEY=VALUE` lines. Optional.     | not used         | `agent-env-<org>`     | `agent`'s env                    |
+
+`agent-env` can replace a variable the controller sets for the agent, such as `LLM_MODEL`.
+`agent-env-<org>` cannot, not even one the controller sets to an empty value.
+
+**The controller's container:**
+
+- Mount `DOCKER_FILES_DIR` read-only at the **same path** as on the host: the controller reads the
+  files there, and gives Docker the same path for the agents.
+- Mount the Docker socket.
+- Run as user 1000, which is the image's default, and not as root. The controller refuses to start
+  as another user.
+- Add the group of the socket with `group_add`. This prints its id: `stat -c '%g' /var/run/docker.sock`
+- The files must be readable to user 1000 itself, not only through the socket's group: agents run as
+  user 1000 without that group. A file that only the group can read passes the check at startup, and
+  then `prepare` fails.
+
+**Around it:**
+
+- `DOCKER_NETWORK` is a network of its own for the agents. It holds only what agents need: forge, and
+  the LLM gateway if one is used. Never put the database in it, and never use Docker's `host` network:
+  agents of every organization run repository code there, and can reach everything in it.
+- The network exists before the controller starts, and `FORGE_API_URL` works both from the controller
+  and from a container in that network: agents get the same URL.
+- forge's `RUN_REQUESTED_TIMEOUT` is raised to a day. Runs wait in forge for a free slot, and the
+  default of 15 minutes would fail them.
+- `CONTROLLER_TOKEN` is the same in forge and in the controller.
+
 ## Environment variables
 
 Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
@@ -459,6 +604,10 @@ object is inferred directly from the validators, so there is no separate interfa
 **All variables are required.** There are no schema defaults — a missing or invalid value makes the
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
+
+The exceptions: with `RUN_QUEUE=poll` the `KAFKA_*` variables may be missing, and with
+`RUNNER_BACKEND=docker` the `K8S_*` ones. The variables of those two modes are in `env.modes.ts` and
+`env.docker.ts`, and are listed under [What the homelab bundle must provide](#what-the-homelab-bundle-must-provide).
 
 | Variable                             | Type   | Local                              | Description                                                                               |
 | ------------------------------------ | ------ | ---------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -618,6 +767,9 @@ curl localhost:4500/v1/k8s/capacity
 # Unit tests
 pnpm unit-tests
 
+# Integration test of the Docker backend: needs Docker on Linux, nothing else
+pnpm integration-tests tests/integration/docker-workers.test.ts
+
 # System/ integration tests
 ./loadEnv local
 pnpm start
@@ -686,7 +838,8 @@ src/
     graceful-shutdown.ts # Graceful shutdown handler
   integrations/kafka/    # Generic Kafka consumer (station.requested, started at boot)
   integrations/k8s/      # Kubernetes client, Jobs and Pods repositories
-  runner/                # Capacity check (max_workers) and runner metrics
+  integrations/docker/   # Docker Engine API client
+  runner/                # Station flow and its checks, Kafka consumers, poller, Docker backend
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator
   servers/
     health/              # /health

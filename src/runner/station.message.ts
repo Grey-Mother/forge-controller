@@ -133,7 +133,14 @@ export function parseStationRequested(value: Buffer | null): StationParseResult 
 
   if (!parsed.success) return parsed;
 
-  const result = stationRequestedSchema.safeParse(parsed.json);
+  const result: StationParseResult = parseStationRequest(parsed.json);
+
+  return result;
+}
+
+// NOTE: apart from the Kafka message, since a poll's answer is already JSON.
+export function parseStationRequest(json: unknown): StationParseResult {
+  const result: z.ZodSafeParseResult<StationRequested> = stationRequestedSchema.safeParse(json);
 
   if (!result.success) {
     const detail: string = schemaDetail(result.error);

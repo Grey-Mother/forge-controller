@@ -590,3 +590,201 @@ describe('ForgeApiClient.getRun', function () {
     );
   });
 });
+
+describe('ForgeApiClient polling', function () {
+  type LogCalls = unknown[][];
+
+  const TOKEN: string = 'controller-token-secret';
+  const RUN_CODE: string = 'a'.repeat(64);
+  const MCP_CODE: string = 'b'.repeat(64);
+  const RUNS_FAILED: string = 'forge-api controller runs lookup failed';
+  const RUNS_NO_ANSWER: string = 'forge-api did not answer the controller runs lookup';
+  const REPORT_FAILED: string = 'forge-api run report failed';
+  const REPORT_NO_ANSWER: string = 'forge-api did not answer the run report lookup';
+
+  let requestId: string;
+  let runId: string;
+  let ticketId: string;
+  let requested: unknown[];
+
+  function logged(): string {
+    const calls: LogCalls = [logger.info, logger.warn, logger.error, logger.debug].flatMap(
+      (log): LogCalls => log.mock.calls,
+    );
+
+    const text: string = JSON.stringify(calls);
+
+    return text;
+  }
+
+  beforeEach(function () {
+    requestId = randomUUID();
+    runId = randomUUID();
+    ticketId = randomUUID();
+    requested = [{ run_id: runId, run_code: RUN_CODE, mcp_code: MCP_CODE }];
+  });
+
+  describe('getControllerRuns', function () {
+    it('should send the token and the run ids', async function () {
+      const other: string = randomUUID();
+
+      handler = reply(200, { requested, ended: [other], later: true });
+
+      const runs: unknown = await client().getControllerRuns([runId, other], TOKEN, requestId);
+
+      expect(runs).toEqual({ requested, ended: [other] });
+      expect(requests).toHaveLength(1);
+      expect(requests[0].method).toBe('GET');
+      expect(requests[0].url).toBe(`/v1/controller/runs?running=${runId},${other}`);
+      expect(requests[0].headers).toMatchObject({
+        'x-request-id': requestId,
+        authorization: `Bearer ${TOKEN}`,
+      });
+    });
+
+    it('should leave the query out when there are no runs', async function () {
+      handler = reply(200, { requested: [], ended: [] });
+
+      const runs: unknown = await client().getControllerRuns([], TOKEN, requestId);
+
+      expect(runs).toEqual({ requested: [], ended: [] });
+      expect(requests[0].url).toBe('/v1/controller/runs');
+    });
+
+    it.each([
+      { status: 401, level: 'error' as const },
+      { status: 404, level: 'error' as const },
+      { status: 500, level: 'warn' as const },
+    ])('should reject a $status and log no secret', async function ({ status, level }) {
+      handler = reply(status, { description: 'no', requested });
+
+      const lookup: Promise<unknown> = client().getControllerRuns([], TOKEN, requestId);
+
+      await expect(lookup).rejects.toMatchObject({
+        name: 'ForgeApiError',
+        message: RUNS_FAILED,
+        details: { status, description: 'no' },
+      });
+
+      const text: string = logged();
+
+      expect(logger[level]).toHaveBeenCalledExactlyOnceWith(
+        { requestId, status, description: 'no' },
+        RUNS_FAILED,
+      );
+
+      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain(RUN_CODE);
+      expect(text).not.toContain(MCP_CODE);
+    });
+
+    it.each([
+      { label: 'no body', body: undefined },
+      { label: 'no ended', body: { requested: [{ run_code: RUN_CODE }] } },
+      { label: 'no requested', body: { ended: [] } },
+      { label: 'requested that is no list', body: { requested: {}, ended: [] } },
+      { label: 'an ended id that is no string', body: { requested: [], ended: [1] } },
+    ])('should reject a 200 with $label', async function ({ body }) {
+      handler = reply(200, body);
+
+      const lookup: Promise<unknown> = client().getControllerRuns([], TOKEN, requestId);
+
+      await expect(lookup).rejects.toMatchObject({ name: 'ForgeApiError', message: RUNS_FAILED });
+
+      const text: string = logged();
+
+      expect(text).not.toContain(RUN_CODE);
+    });
+
+    it('should reject a timeout and log no secret', async function () {
+      handler = () => {};
+
+      const lookup: Promise<unknown> = client({ timeoutMs: 50 }).getControllerRuns(
+        [],
+        TOKEN,
+        requestId,
+      );
+
+      await expect(lookup).rejects.toMatchObject({
+        name: 'ForgeApiError',
+        message: RUNS_NO_ANSWER,
+        details: { code: 'ETIMEDOUT' },
+      });
+
+      const text: string = logged();
+
+      expect(text).toContain(RUNS_NO_ANSWER);
+      expect(text).not.toContain(TOKEN);
+    });
+  });
+
+  describe('reportRunFailed', function () {
+    const REASON: string =
+      'The agent container ended without reporting: exit code 137, out of memory';
+
+    it.each([
+      { label: 'the run failed', answer: 'failed' },
+      { label: 'the run had already ended', answer: 'done' },
+    ])('should PATCH the run and accept a 200 when $label', async function ({ answer }) {
+      let sent: string = '';
+
+      handler = (req, res) => {
+        req.on('data', (chunk: Buffer) => {
+          sent += chunk.toString();
+        });
+
+        req.on('end', () => reply(200, { id: runId, status: answer })(req, res));
+      };
+
+      const report: Promise<void> = client().reportRunFailed(
+        { ticketId, runId, reason: REASON },
+        requestId,
+      );
+
+      await expect(report).resolves.toBeUndefined();
+
+      const body: unknown = JSON.parse(sent);
+
+      expect(body).toEqual({ status: 'failed', error: REASON });
+      expect(requests).toHaveLength(1);
+      expect(requests[0].method).toBe('PATCH');
+      expect(requests[0].url).toBe(`/v1/tickets/${ticketId}/runs/${runId}`);
+      expect(requests[0].headers['x-request-id']).toBe(requestId);
+      expect(requests[0].headers).not.toHaveProperty('authorization');
+      expect(requests[0].headers).not.toHaveProperty('x-user-id');
+    });
+
+    it.each([{ status: 404 }, { status: 409 }, { status: 503 }])(
+      'should reject a $status',
+      async function ({ status }) {
+        handler = reply(status, { description: 'no' });
+
+        const report: Promise<void> = client().reportRunFailed(
+          { ticketId, runId, reason: REASON },
+          requestId,
+        );
+
+        await expect(report).rejects.toMatchObject({
+          name: 'ForgeApiError',
+          message: REPORT_FAILED,
+          details: { status, description: 'no' },
+        });
+      },
+    );
+
+    it('should reject a timeout', async function () {
+      handler = () => {};
+
+      const report: Promise<void> = client({ timeoutMs: 50 }).reportRunFailed(
+        { ticketId, runId, reason: REASON },
+        requestId,
+      );
+
+      await expect(report).rejects.toMatchObject({
+        name: 'ForgeApiError',
+        message: REPORT_NO_ANSWER,
+        details: { code: 'ETIMEDOUT' },
+      });
+    });
+  });
+});

@@ -1,8 +1,14 @@
+import type { ContainerBody, DockerContainer } from '../integrations/docker/docker.types';
+import type { ForgeApiClient } from '../integrations/forge-api/forge-api.client';
 import type { StationParseFailure, StationRequested } from './station.message';
+import type { Labels, Mount } from '../integrations/docker/docker.types';
 import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import type { TicketCheck, TicketRequest } from './ticket-check';
+import type { K8sRouterDeps } from '../servers/k8s/k8s.routes';
 import type { Client } from '../helpers/graceful-shutdown';
 import type { MalformedReason } from './station.message';
+import type { DockerEnv } from '../helpers/env.docker';
+import type { StationFlow } from './station.consumer';
 import type { BudgetCheck } from './budget-check';
 import type { JobCreator } from './job-creator';
 import type { CapacityGate } from './capacity';
@@ -115,3 +121,99 @@ export interface StationJobLog {
   attempt: number;
   requestId: string;
 }
+
+// NOTE: why a finished run is reported as failed; it never holds env values or log lines.
+export interface WorkerFailure {
+  ticketId: string;
+  reason: string;
+}
+
+export interface WorkerRun {
+  runId: string;
+  running: boolean;
+  // NOTE: only for a finished run, and only from a backend whose runs the controller reports.
+  failure?: WorkerFailure;
+}
+
+export interface PolledWorkers extends Pick<JobsRepository, 'deleteRunning' | 'listRuns'> {
+  // NOTE: only for a backend whose start can take minutes, so a shutdown does not wait for it.
+  stopStarts?(): void;
+}
+
+export interface RunPollerOptions {
+  workers: PolledWorkers;
+  forgeApi: Pick<ForgeApiClient, 'getControllerRuns' | 'reportRunFailed'>;
+  flow: StationFlow;
+  token: string;
+  intervalMs: number;
+  sleepFn?: Sleep;
+}
+
+// NOTE: what the queue needs from Kubernetes or Docker, so neither queue knows which one runs.
+export interface WorkerBackend {
+  jobs: PolledWorkers & Pick<JobsRepository, 'countRunning'>;
+  jobCreator: StationFlowDeps['jobCreator'];
+  olderJobs: StationFlowDeps['olderJobs'];
+  capacity: CapacityGate;
+  // NOTE: the /v1/k8s debug routes' dependencies; Docker has none.
+  debug?: K8sRouterDeps;
+}
+
+export type BackendCreator = (clients: Client[]) => Promise<WorkerBackend>;
+
+export type QueueStarter = (clients: Client[], backend: WorkerBackend) => Promise<void>;
+
+export type EnvValues = Record<string, string>;
+
+export type UnlabelledBody = Omit<ContainerBody, 'Labels'>;
+
+export type VolumeNames = Record<'workspace' | 'out' | 'meta' | 'githubToken', string>;
+
+// NOTE: what `prepare` and `agent` differ in.
+export interface AgentContainer {
+  command: readonly string[];
+  memoryMb: number;
+  env: EnvValues;
+  mounts: Mount[];
+}
+
+// NOTE: what the operator's files give one run: host paths to mount, and extra env for the agent.
+export interface RunFiles {
+  githubApp: string;
+  context?: string;
+  config?: string;
+  organizationEnv: EnvValues;
+  everyRunEnv: EnvValues;
+}
+
+export interface DockerSettings {
+  docker: DockerEnv;
+  forgeApiUrl: string;
+  deadlineSeconds: number;
+  maxWorkers: number;
+}
+
+export type ContainerRole = 'volumes' | 'prepare' | 'agent';
+
+export interface ContainerSpec {
+  name: string;
+  body: ContainerBody;
+}
+
+export interface RunSpec {
+  runId: string;
+  labels: Labels;
+  volumes: string[];
+  containers: Record<ContainerRole, ContainerSpec>;
+}
+
+// NOTE: the containers Docker has for one run; either may be missing after a crash.
+export interface DockerRunState {
+  runId: string;
+  ticketId: string;
+  containers: DockerContainer[];
+  prepare?: DockerContainer;
+  agent?: DockerContainer;
+}
+
+export type RunPhase = 'half_made' | 'active' | 'ready' | 'overdue' | 'finished';
