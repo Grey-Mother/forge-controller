@@ -57,7 +57,16 @@ spec:
             - { name: SERVER_SHUTDOWN_DELAY, value: {{ int64 .Values.shutdown.delayMs | quote }} }
             - { name: SERVER_SHUTDOWN_TIMEOUT, value: {{ int64 .Values.shutdown.timeoutMs | quote }} }
             - { name: EXIT_ON_PROCESS_ERROR, value: {{ .Values.exitOnProcessError | quote }} }
+            {{- if include "forge-controller.polls" . }}
+            - { name: RUN_QUEUE, value: "poll" }
+            - name: CONTROLLER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "runner.controllerTokenSecret.name is required when runner.queue is poll" .Values.runner.controllerTokenSecret.name | quote }}
+                  key: {{ .Values.runner.controllerTokenSecret.key | quote }}
+            {{- else }}
             - { name: KAFKA_HOST, value: {{ include "forge-controller.kafkaBrokers" . | quote }} }
+            {{- end }}
             - { name: KAFKA_ACKS, value: "1" }
             - { name: KAFKA_BASE_GROUP_ID, value: {{ .Values.kafka.groupId | quote }} }
             - { name: KAFKA_SESSION_TIMEOUT, value: {{ int64 .Values.kafka.sessionTimeoutMs | quote }} }

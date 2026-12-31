@@ -60,6 +60,18 @@ the umbrella chart's global one. Each may be a list or an already comma-separate
 {{- end }}
 
 {{/*
+"true" when the controller polls the forge API instead of reading Kafka, else empty. Any other
+value fails here: it would otherwise run with Kafka unnoticed.
+*/}}
+{{- define "forge-controller.polls" -}}
+{{- if eq .Values.runner.queue "poll" }}
+{{- true }}
+{{- else if ne .Values.runner.queue "kafka" }}
+{{- fail "runner.queue must be kafka or poll" }}
+{{- end }}
+{{- end }}
+
+{{/*
 Kubernetes must not kill the pod before the controller's own shutdown is over: the delay, then
 the wait for open requests, plus 10 seconds to close its clients.
 */}}

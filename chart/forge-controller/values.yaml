@@ -2,7 +2,7 @@
 #
 # Prerequisites. The chart installs neither:
 #   - A Kafka cluster the controller can reach. Set kafka.brokers; the chart refuses to install
-#     without it.
+#     without it. Not needed when runner.queue is poll.
 #   - The topic of kafka.stationCommandsTopic, unless the cluster creates topics by itself. The
 #     controller does not start without it while runner.commandConsumerEnabled is true.
 #   - The ConfigMap with the Job template, in the release's namespace (see jobs.templateConfigMap).
@@ -58,6 +58,15 @@ forgeApi:
   timeoutMs: 5000
 
 runner:
+  # Where run requests come from. kafka: the topics above. poll: the controller asks the forge API
+  # every few seconds; it needs no Kafka, and a stopped run is removed at the next poll. poll also
+  # needs stationConsumerEnabled: true and a forge API with GET /v1/controller/runs.
+  queue: kafka
+  # Only with queue: poll, and then required: an existing Secret, in the release's namespace, with
+  # the token the forge API has as CONTROLLER_TOKEN.
+  controllerTokenSecret:
+    name: ''
+    key: CONTROLLER_TOKEN
   # A Job is created only while fewer than this many of the controller's Jobs run. 0 creates
   # none (a pause).
   maxWorkers: 10
