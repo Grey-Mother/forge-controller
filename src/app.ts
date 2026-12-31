@@ -33,7 +33,7 @@ import Koa from 'koa';
   });
 });
 
-async function createApplication(k8s: K8sRouterDeps): Promise<Koa> {
+async function createApplication(k8s?: K8sRouterDeps): Promise<Koa> {
   logger.info('Starting application...');
 
   const app = new Koa();
@@ -46,7 +46,10 @@ async function createApplication(k8s: K8sRouterDeps): Promise<Koa> {
 
   app.use(healthRouter());
 
-  if (env.ENABLE_DEBUG_ROUTES) {
+  if (env.ENABLE_DEBUG_ROUTES && !k8s)
+    logger.warn('ENABLE_DEBUG_ROUTES=true has no effect with Docker: /v1/k8s is not mounted');
+
+  if (env.ENABLE_DEBUG_ROUTES && k8s) {
     logger.warn('Debug routes are enabled under /v1/k8s');
     app.use(k8sRouter(k8s));
   }

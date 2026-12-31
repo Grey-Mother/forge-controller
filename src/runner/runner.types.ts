@@ -1,5 +1,6 @@
 import type { StationParseFailure, StationRequested } from './station.message';
 import type { ForgeApiClient } from '../integrations/forge-api/forge-api.client';
+import type { K8sRouterDeps } from '../servers/k8s/k8s.routes';
 import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
 import type { TicketCheck, TicketRequest } from './ticket-check';
 import type { Client } from '../helpers/graceful-shutdown';
@@ -131,3 +132,14 @@ export interface RunPollerOptions {
   intervalMs: number;
   sleepFn?: Sleep;
 }
+
+// NOTE: what the queue needs from Kubernetes or Docker, so neither queue knows which one runs.
+export interface WorkerBackend {
+  jobs: Pick<JobsRepository, 'deleteRunning' | 'countRunning' | 'listRuns'>;
+  jobCreator: StationFlowDeps['jobCreator'];
+  capacity: CapacityGate;
+  // NOTE: the /v1/k8s debug routes' dependencies; Docker has none.
+  debug?: K8sRouterDeps;
+}
+
+export type QueueStarter = (clients: Client[], backend: WorkerBackend) => Promise<void>;

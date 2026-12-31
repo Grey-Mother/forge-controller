@@ -12,9 +12,13 @@ import { createStationFlow } from './runner/station.flow';
 import { createStationConsumer, GATEWAY_ROLE } from './runner/station.consumer';
 import { StationConsumerRole, StationConsumer } from './runner/runner.types';
 import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
+import { QueueStarter, WorkerBackend } from './runner/runner.types';
 import { StationFlow, PLAN_ROLE } from './runner/station.consumer';
 import { createCommandConsumer } from './runner/command.consumer';
+import { K8sRouterDeps } from './servers/k8s/k8s.routes';
+import { modes, isPolling } from './helpers/env.modes';
 import { JobCreator } from './runner/job-creator';
+import { RunPoller } from './runner/run-poller';
 import { RunCheck } from './runner/run-check';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
@@ -31,13 +35,27 @@ function jobCreatorConfig(): JobCreatorConfig {
   return config;
 }
 
-// NOTE: the station flow's collaborators, built only when the consumer is on.
-function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
+function createForgeApi(): ForgeApiClient {
   const forgeApi: ForgeApiClient = new ForgeApiClient({
     baseUrl: env.FORGE_API_URL,
     timeoutMs: env.FORGE_API_TIMEOUT_MS,
   });
 
+  return forgeApi;
+}
+
+function createCapacity(jobs: WorkerBackend['jobs']): CapacityGate {
+  const capacity: CapacityGate = new CapacityGate(jobs, {
+    maxWorkers: env.RUNNER_MAX_WORKERS,
+    retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS,
+  });
+
+  return capacity;
+}
+
+// NOTE: the station flow's collaborators, built only when the consumer is on.
+function createFlow(backend: WorkerBackend, forgeApi: ForgeApiClient): StationFlow {
+  const { jobs, jobCreator, capacity }: WorkerBackend = backend;
   const retry: TicketCheckConfig = { retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS };
   const ticketCheck: TicketCheck = new TicketCheck(forgeApi, retry);
   const budgetCheck: BudgetCheck | undefined = budgetCheckFor(
@@ -46,8 +64,6 @@ function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
   );
 
   const runCheck: RunCheck = new RunCheck(forgeApi, retry);
-  const config: JobCreatorConfig = jobCreatorConfig();
-  const jobCreator: JobCreator = new JobCreator(jobs, config);
   const deps: StationFlowDeps = {
     ticketCheck,
     capacity,
@@ -63,7 +79,7 @@ function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
   return flow;
 }
 
-async function startCommandConsumer(clients: Client[], jobs: JobsRepository): Promise<void> {
+async function startCommandConsumer(clients: Client[], jobs: WorkerBackend['jobs']): Promise<void> {
   if (!env.RUNNER_COMMAND_CONSUMER_ENABLED) {
     logger.info('Station command consumer disabled (RUNNER_COMMAND_CONSUMER_ENABLED=false)');
 
@@ -99,7 +115,45 @@ async function startStationConsumers(clients: Client[], flow: StationFlow): Prom
   for (const consumer of consumers) await consumer.run();
 }
 
-async function startServer(clients: Client[]): Promise<void> {
+async function startKafkaConsumers(clients: Client[], backend: WorkerBackend): Promise<void> {
+  await startCommandConsumer(clients, backend.jobs);
+
+  if (!env.RUNNER_STATION_CONSUMER_ENABLED) {
+    logger.info('station.requested consumer disabled (RUNNER_STATION_CONSUMER_ENABLED=false)');
+
+    return;
+  }
+
+  const forgeApi: ForgeApiClient = createForgeApi();
+  const flow: StationFlow = createFlow(backend, forgeApi);
+
+  await startStationConsumers(clients, flow);
+}
+
+// NOTE: no command consumer beside it: a stopped run comes back as ended in forge's answer.
+async function startPoller(clients: Client[], backend: WorkerBackend): Promise<void> {
+  if (!env.RUNNER_STATION_CONSUMER_ENABLED) {
+    logger.info('Polling for runs disabled (RUNNER_STATION_CONSUMER_ENABLED=false)');
+
+    return;
+  }
+
+  const forgeApi: ForgeApiClient = createForgeApi();
+  const flow: StationFlow = createFlow(backend, forgeApi);
+  const poller: StationConsumer = new RunPoller({
+    workers: backend.jobs,
+    forgeApi,
+    flow,
+    token: modes.CONTROLLER_TOKEN,
+    intervalMs: modes.RUN_POLL_INTERVAL_MS,
+  });
+
+  clients.push(poller);
+
+  await poller.run();
+}
+
+async function createKubernetesBackend(clients: Client[]): Promise<WorkerBackend> {
   // Fail fast on a missing or invalid template, or one with a placeholder nothing can fill;
   // JobsRepository reads it again for every Job.
   loadJobTemplate(env.K8S_JOB_TEMPLATE_PATH);
@@ -119,19 +173,32 @@ async function startServer(clients: Client[]): Promise<void> {
   );
 
   const pods: PodsRepository = new PodsRepository(K8sClient.getCoreApi(), env.K8S_NAMESPACE);
+  const capacity: CapacityGate = createCapacity(jobs);
+  const config: JobCreatorConfig = jobCreatorConfig();
+  const jobCreator: JobCreator = new JobCreator(jobs, config);
+  const { ttlSecondsAfterFinished: jobTtlSeconds, defaultModel }: JobCreatorConfig = config;
+  const debug: K8sRouterDeps = { jobs, pods, capacity, jobTtlSeconds, defaultModel };
 
-  const capacity: CapacityGate = new CapacityGate(jobs, {
-    maxWorkers: env.RUNNER_MAX_WORKERS,
-    retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS,
+  return { jobs, jobCreator, capacity, debug };
+}
+
+async function listen(server: Server): Promise<void> {
+  // Wait for the bind: a taken port then fails startup (logged, exit 1) instead of reaching the
+  // uncaughtException handler, which keeps a process with no server alive.
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(env.PORT, () => {
+      server.off('error', reject);
+      resolve();
+    });
   });
 
-  const app = await createApplication({
-    jobs,
-    pods,
-    capacity,
-    jobTtlSeconds: env.K8S_JOB_TTL_AFTER_FINISHED_SECONDS,
-    defaultModel: () => readDefaultModel(env.K8S_JOB_TEMPLATE_PATH),
-  });
+  logger.info(`Server listening on port: ${env.PORT}`);
+}
+
+async function startServer(clients: Client[]): Promise<void> {
+  const backend: WorkerBackend = await createKubernetesBackend(clients);
+  const app = await createApplication(backend.debug);
   const server: Server = http.createServer();
   const callback = app.callback();
 
@@ -149,29 +216,11 @@ async function startServer(clients: Client[]): Promise<void> {
     forceShutdownTimeout: env.SERVER_SHUTDOWN_TIMEOUT,
   });
 
-  // Wait for the bind: a taken port then fails startup (logged, exit 1) instead of reaching the
-  // uncaughtException handler, which keeps a process with no server alive.
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(env.PORT, () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
+  await listen(server);
 
-  logger.info(`Server listening on port: ${env.PORT}`);
+  const startQueue: QueueStarter = isPolling() ? startPoller : startKafkaConsumers;
 
-  await startCommandConsumer(clients, jobs);
-
-  if (!env.RUNNER_STATION_CONSUMER_ENABLED) {
-    logger.info('station.requested consumer disabled (RUNNER_STATION_CONSUMER_ENABLED=false)');
-
-    return;
-  }
-
-  const flow: StationFlow = createFlow(jobs, capacity);
-
-  await startStationConsumers(clients, flow);
+  await startQueue(clients, backend);
 }
 
 void (async function run(): Promise<void> {
