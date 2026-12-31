@@ -8,6 +8,8 @@ export const Headers = {
 export const ForgeApi = {
   // NOTE: GM-035's budget route; it takes X-Request-Id only, no X-User-Id.
   BUDGET_PATH: '/v1/budget',
+  // NOTE: any other status counts as ended, so one forge adds later cannot hold a partition.
+  OPEN_RUN_STATUSES: ['requested', 'running'],
 } as const;
 
 export const Common = {
@@ -33,6 +35,28 @@ export const StationConsumers = {
   // NOTE: each is the end of a consumer group id, so a rename would skip the requests that wait.
   GATEWAY: 'station-requested',
   PLAN: 'station-requested-plan',
+} as const;
+
+export const CommandConsumer = {
+  // NOTE: the end of a consumer group id, so a rename would skip the commands that wait.
+  NAME: 'station-commands',
+  // NOTE: before the Kubernetes client (5), which an in-flight command may still be using.
+  SHUTDOWN_PRIORITY: 1,
+} as const;
+
+export const Commands = {
+  STOP: 'stop',
+  TYPE_MAX_LENGTH: 63,
+  REASON_MAX_LENGTH: 200,
+  ATTEMPT_MAX: 1000,
+  // NOTE: exported at 0 from the start, so an alert on increase() sees the first one.
+  OUTCOMES: [
+    { type: 'stop', result: 'deleted' },
+    { type: 'stop', result: 'not_found' },
+    { type: 'stop', result: 'malformed' },
+    { type: 'unknown', result: 'malformed' },
+    { type: 'unknown', result: 'unknown_type' },
+  ],
 } as const;
 
 export const WorkerJob = {

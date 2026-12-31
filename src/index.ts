@@ -13,7 +13,9 @@ import { createStationConsumer, GATEWAY_ROLE } from './runner/station.consumer';
 import { StationConsumerRole, StationConsumer } from './runner/runner.types';
 import { JobCreatorConfig, StationFlowDeps } from './runner/runner.types';
 import { StationFlow, PLAN_ROLE } from './runner/station.consumer';
+import { createCommandConsumer } from './runner/command.consumer';
 import { JobCreator } from './runner/job-creator';
+import { RunCheck } from './runner/run-check';
 import { logger } from './helpers/logger';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
@@ -43,12 +45,15 @@ function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
     forgeApi,
   );
 
+  const runCheck: RunCheck = new RunCheck(forgeApi, retry);
   const config: JobCreatorConfig = jobCreatorConfig();
   const jobCreator: JobCreator = new JobCreator(jobs, config);
   const deps: StationFlowDeps = {
     ticketCheck,
     capacity,
+    runCheck,
     jobCreator,
+    jobs,
     retryIntervalMs: env.RUNNER_RETRY_INTERVAL_MS,
     ...(budgetCheck && { budgetCheck }),
   };
@@ -56,6 +61,22 @@ function createFlow(jobs: JobsRepository, capacity: CapacityGate): StationFlow {
   const flow: StationFlow = createStationFlow(deps);
 
   return flow;
+}
+
+async function startCommandConsumer(clients: Client[], jobs: JobsRepository): Promise<void> {
+  if (!env.RUNNER_COMMAND_CONSUMER_ENABLED) {
+    logger.info('Station command consumer disabled (RUNNER_COMMAND_CONSUMER_ENABLED=false)');
+
+    return;
+  }
+
+  const topic: string = env.KAFKA_STATION_COMMANDS_TOPIC;
+  const consumer: StationConsumer = createCommandConsumer({ topic, jobs });
+
+  // NOTE: registered before it connects, so a shutdown during startup still disconnects it.
+  clients.push(consumer);
+
+  await consumer.run();
 }
 
 async function startStationConsumers(clients: Client[], flow: StationFlow): Promise<void> {
@@ -139,6 +160,8 @@ async function startServer(clients: Client[]): Promise<void> {
   });
 
   logger.info(`Server listening on port: ${env.PORT}`);
+
+  await startCommandConsumer(clients, jobs);
 
   if (!env.RUNNER_STATION_CONSUMER_ENABLED) {
     logger.info('station.requested consumer disabled (RUNNER_STATION_CONSUMER_ENABLED=false)');

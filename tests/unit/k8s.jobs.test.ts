@@ -3,6 +3,7 @@ import { JobsRepository } from '../../src/integrations/k8s/k8s.jobs';
 import { isJobRunning, labelKeys } from '../../src/integrations/k8s/k8s.labels';
 import { TemplateValues } from '../../src/integrations/k8s/k8s.template';
 import { ConflictError } from '../../src/helpers/errors';
+import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 
 const NAMESPACE = 'grey-mother';
@@ -452,6 +453,93 @@ describe('JobsRepository', function () {
     });
   });
 
+  describe('by run', function () {
+    let runId: string;
+    let selector: string;
+
+    beforeEach(function () {
+      runId = randomUUID();
+      selector = `${PREFIX}/managed-by=${MANAGED_BY},${PREFIX}/run-id=${runId}`;
+      api.deleteNamespacedJob.mockResolvedValue({});
+    });
+
+    it.each([
+      { label: 'a lower-case', format: (id: string): string => id },
+      { label: 'an upper-case', format: (id: string): string => id.toUpperCase() },
+    ])('should list by both labels for $label run id', async function ({ format }) {
+      const found: V1Job[] = [job('a')];
+      const given: string = format(runId);
+
+      api.listNamespacedJob.mockResolvedValue({ items: found });
+
+      await expect(jobs.listByRun(given)).resolves.toEqual(found);
+      expect(api.listNamespacedJob).toHaveBeenCalledExactlyOnceWith({
+        namespace: NAMESPACE,
+        labelSelector: selector,
+      });
+    });
+
+    it('should delete the pending and active Jobs, and no finished or terminating one', async function () {
+      const terminating: V1Job = { metadata: { name: 'gone', deletionTimestamp: new Date() } };
+
+      api.listNamespacedJob.mockResolvedValue({
+        items: [
+          job('pending'),
+          job('complete', [{ type: 'Complete', status: 'True' }]),
+          job('failed', [{ type: 'Failed', status: 'True' }]),
+          terminating,
+          job('active', [{ type: 'SuspensionPolicy', status: 'True' }]),
+        ],
+      });
+
+      await expect(jobs.deleteRunning(runId)).resolves.toEqual(['pending', 'active']);
+      expect(api.listNamespacedJob).toHaveBeenCalledExactlyOnceWith({
+        namespace: NAMESPACE,
+        labelSelector: selector,
+      });
+
+      expect(api.deleteNamespacedJob.mock.calls).toEqual([
+        [{ name: 'pending', namespace: NAMESPACE, propagationPolicy: 'Background' }],
+        [{ name: 'active', namespace: NAMESPACE, propagationPolicy: 'Background' }],
+      ]);
+    });
+
+    it('should resolve no names when the run has no Job', async function () {
+      api.listNamespacedJob.mockResolvedValue({ items: [] });
+
+      await expect(jobs.deleteRunning(runId)).resolves.toEqual([]);
+      expect(api.deleteNamespacedJob).not.toHaveBeenCalled();
+    });
+
+    it('should count a 404 on the delete as deleted', async function () {
+      const missing: ApiException<string> = apiError(404);
+
+      api.listNamespacedJob.mockResolvedValue({ items: [job('a')] });
+      api.deleteNamespacedJob.mockRejectedValue(missing);
+
+      await expect(jobs.deleteRunning(runId)).resolves.toEqual(['a']);
+    });
+
+    it('should throw an error on the second of two deletes', async function () {
+      const failure: ApiException<string> = apiError(500);
+
+      api.listNamespacedJob.mockResolvedValue({ items: [job('a'), job('b')] });
+      api.deleteNamespacedJob.mockResolvedValueOnce({}).mockRejectedValueOnce(failure);
+
+      await expect(jobs.deleteRunning(runId)).rejects.toBe(failure);
+      expect(api.deleteNamespacedJob).toHaveBeenCalledTimes(2);
+    });
+
+    it('should throw a failed list and delete nothing', async function () {
+      const failure: ApiException<string> = apiError(500);
+
+      api.listNamespacedJob.mockRejectedValue(failure);
+
+      await expect(jobs.deleteRunning(runId)).rejects.toBe(failure);
+      expect(api.deleteNamespacedJob).not.toHaveBeenCalled();
+    });
+  });
+
   describe('countRunning', function () {
     it('should count managed Jobs that are neither Complete nor Failed', async function () {
       api.listNamespacedJob.mockResolvedValue({
@@ -484,6 +572,7 @@ describe('JobsRepository', function () {
     it.each([
       { method: 'create', call: (repo: JobsRepository): Promise<unknown> => repo.create(job('a')) },
       { method: 'get', call: (repo: JobsRepository): Promise<unknown> => repo.get('a') },
+      { method: 'delete', call: (repo: JobsRepository): Promise<unknown> => repo.delete('a') },
       {
         method: 'countRunning',
         call: (repo: JobsRepository): Promise<unknown> => repo.countRunning(),
@@ -494,6 +583,7 @@ describe('JobsRepository', function () {
       api.createNamespacedJob.mockReturnValue(never);
       api.readNamespacedJob.mockReturnValue(never);
       api.listNamespacedJob.mockReturnValue(never);
+      api.deleteNamespacedJob.mockReturnValue(never);
 
       const result: Promise<unknown> = call(jobs);
       const rejected: Promise<void> = expect(result).rejects.toThrow(

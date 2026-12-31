@@ -63,6 +63,7 @@ spec:
             - { name: KAFKA_SESSION_TIMEOUT, value: {{ int64 .Values.kafka.sessionTimeoutMs | quote }} }
             - { name: KAFKA_IDLE_HEARTBEAT_INTERVAL, value: {{ int64 .Values.kafka.heartbeatIntervalMs | quote }} }
             - { name: KAFKA_STATION_REQUESTED_TOPIC, value: {{ required "kafka.stationRequestedTopic is required" .Values.kafka.stationRequestedTopic | quote }} }
+            - { name: KAFKA_STATION_COMMANDS_TOPIC, value: {{ required "kafka.stationCommandsTopic is required" .Values.kafka.stationCommandsTopic | quote }} }
             - { name: KAFKAJS_NO_PARTITIONER_WARNING, value: "1" }
             - { name: FORGE_API_URL, value: {{ required "forgeApi.url is required" .Values.forgeApi.url | quote }} }
             - { name: FORGE_API_TIMEOUT_MS, value: {{ int64 .Values.forgeApi.timeoutMs | quote }} }
@@ -77,6 +78,7 @@ spec:
             - { name: RUNNER_RETRY_INTERVAL_MS, value: {{ int64 .Values.runner.retryIntervalMs | quote }} }
             - { name: RUNNER_JOB_ACTIVE_DEADLINE_SECONDS, value: {{ int64 .Values.runner.jobActiveDeadlineSeconds | quote }} }
             - { name: RUNNER_STATION_CONSUMER_ENABLED, value: {{ .Values.runner.stationConsumerEnabled | toString | quote }} }
+            - { name: RUNNER_COMMAND_CONSUMER_ENABLED, value: {{ .Values.runner.commandConsumerEnabled | toString | quote }} }
             - { name: RUNNER_BUDGET_CHECK_ENABLED, value: {{ .Values.runner.budgetCheckEnabled | toString | quote }} }
             - { name: ENABLE_DEBUG_ROUTES, value: {{ .Values.debugRoutes.enabled | quote }} }
             {{- with .Values.extraEnv }}

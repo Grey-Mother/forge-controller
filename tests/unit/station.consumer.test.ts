@@ -843,7 +843,9 @@ describe('StationRequestedHandler with the real flow and JobCreator', function (
     const flow: Consumer.StationFlow = createStationFlow({
       ticketCheck: { waitForTicket },
       capacity,
+      runCheck: { isOpen: async (): Promise<boolean> => true },
       jobCreator,
+      jobs,
       retryIntervalMs: RETRY_INTERVAL_MS,
     });
 
@@ -943,7 +945,9 @@ describe('The two consumer groups over one real flow', function () {
       ticketCheck: { waitForTicket },
       budgetCheck,
       capacity,
+      runCheck: { isOpen: async (): Promise<boolean> => true },
       jobCreator,
+      jobs,
       retryIntervalMs: RETRY_INTERVAL_MS,
     });
 

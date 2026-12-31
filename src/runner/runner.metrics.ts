@@ -1,4 +1,5 @@
 import { Counter, Gauge, Histogram, register } from 'prom-client';
+import { Commands } from '../helpers/constants';
 
 // Metric names from the design's "Configuration and metrics" table.
 const Names = {
@@ -8,10 +9,11 @@ const Names = {
   TICKETS_NOT_FOUND: 'forge_runner_tickets_not_found_total',
   MESSAGES_MALFORMED: 'forge_runner_messages_malformed_total',
   FLOW_FAILURES: 'forge_runner_flow_failures_total',
+  COMMANDS: 'forge_runner_commands_total',
 } as const;
 
 // global: no room under max_workers. k8s: the running-Job count failed (Kubernetes API).
-// forge_api: the ticket check got no answer. budget: the budget check said no or got no answer.
+// forge_api: the ticket check or the run check got no answer. budget: the budget check said no or got no answer.
 export type BlockedBy = 'global' | 'k8s' | 'forge_api' | 'budget';
 
 export type WaitingLabels = { blocked_by: BlockedBy };
@@ -63,3 +65,13 @@ export const flowFailuresCounter: Counter =
     name: Names.FLOW_FAILURES,
     help: 'station.requested flows that failed (not stopped); the message is redelivered',
   });
+
+export const commandsCounter: Counter =
+  (register.getSingleMetric(Names.COMMANDS) as Counter) ||
+  new Counter({
+    name: Names.COMMANDS,
+    help: 'Station commands handled, labelled with the command type and its result',
+    labelNames: ['type', 'result'],
+  });
+
+for (const labels of Commands.OUTCOMES) commandsCounter.inc(labels, 0);

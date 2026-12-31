@@ -37,7 +37,7 @@ export class JobsRepository {
     private readonly namespace: string,
     private readonly managedBy: string,
     labelPrefix: string,
-    // NOTE: bounds create, get and list, which the Kafka path waits on.
+    // NOTE: bounds create, get, list and delete, which the Kafka path waits on.
     private readonly requestTimeoutMs: number,
     // Called for every Job, so a ConfigMap edit applies to the next run. Must return a batch/v1
     // Job with spec.template.spec (loadJobTemplate checks it) and throw when it cannot. Given a
@@ -215,11 +215,13 @@ export class JobsRepository {
   // Background propagation: the Job goes now, Kubernetes removes its pods right after.
   async delete(name: string): Promise<boolean> {
     try {
-      await this.batchApi.deleteNamespacedJob({
+      const request: Promise<unknown> = this.batchApi.deleteNamespacedJob({
         name,
         namespace: this.namespace,
         propagationPolicy: 'Background',
       });
+
+      await withTimeout(request, this.requestTimeoutMs);
 
       return true;
     } catch (err) {
@@ -231,6 +233,29 @@ export class JobsRepository {
 
   async listManaged(): Promise<V1Job[]> {
     return this.list(selectorFor({ [this.labels.MANAGED_BY]: this.managedBy }));
+  }
+
+  // NOTE: always both labels, so a Job the controller did not create is never matched.
+  async listByRun(runId: string): Promise<V1Job[]> {
+    const selector: string = selectorFor({
+      [this.labels.MANAGED_BY]: this.managedBy,
+      [this.labels.RUN_ID]: runId.toLowerCase(),
+    });
+
+    const jobs: V1Job[] = await this.list(selector);
+
+    return jobs;
+  }
+
+  // NOTE: a Job already gone (404) counts as deleted; the first other error stops and is thrown.
+  async deleteRunning(runId: string): Promise<string[]> {
+    const jobs: V1Job[] = await this.listByRun(runId);
+    const running: V1Job[] = jobs.filter(isJobRunning);
+    const names: string[] = running.map((job: V1Job): string => job.metadata!.name!);
+
+    for (const name of names) await this.delete(name);
+
+    return names;
   }
 
   // The capacity check: running worker Jobs, compared against max_workers by the caller.

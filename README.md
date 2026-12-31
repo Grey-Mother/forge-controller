@@ -5,7 +5,8 @@
 # forge-controller
 
 The Factory runner controller. It reads `station.requested` from Kafka, checks the ticket, the
-budget and the running worker Jobs, then creates a worker Job in Kubernetes. See the design doc
+budget and the running worker Jobs, then creates a worker Job in Kubernetes. It also reads station
+commands, and deletes the worker Job of a run that is stopped. See the design doc
 "Factory — Runner Controller" for the full flow.
 
 Built on [koa-backend-template](https://github.com/EdgeGamingGG/koa-backend-template): typed env via
@@ -47,6 +48,8 @@ The controller talks to the Kubernetes API through `src/integrations/k8s/`:
   and flood the logs during an outage.
 - `k8s.jobs.ts`: create, get, list, delete and count running worker Jobs, plus the worker Job builder
   (one pod, never retried, no service-account token, TTL after finish; see below).
+  `deleteRunning(runId)` deletes a run's running Jobs. It always selects on both the managed-by and
+  the run-id label, so it never touches a Job the controller did not create.
 - `k8s.template.ts`: loads the worker Job template (see below).
 - `k8s.pods.ts`: get and list pods (read-only).
 
@@ -63,9 +66,11 @@ Kubernetes is the count, so the controller keeps no state.
   the whole wait, so the consumer stays in its group even though the retry interval is longer than
   the session timeout. `signal` stops it on shutdown.
 
-The station flow (`src/runner/station.flow.ts`) runs: ticket check, budget check (when
-`RUNNER_BUDGET_CHECK_ENABLED` is on, and never for a run on a plan), capacity wait, create the Job, commit. The offset is committed only after the Job exists: created, or already there for the same
-run (AlreadyExists). A crash or rebalance before the commit redelivers the message; its create hits
+The station flow (`src/runner/station.flow.ts`) runs: ticket check, [run check](#run-check), budget
+check (when `RUNNER_BUDGET_CHECK_ENABLED` is on, and never for a run on a plan), capacity wait, run
+check again, create the Job, run check once more, commit. The offset is committed only after
+the Job exists (created, or already there for the same run: AlreadyExists), or once the run has ended
+and none of its Jobs run. A crash or rebalance before the commit redelivers the message; its create hits
 AlreadyExists and commits, so a run never gets a second worker. While the flow waits, the consumer
 heartbeats on its own timer, so no heartbeat is passed to the gate.
 
@@ -75,7 +80,7 @@ briefly go over by one Job with one replica, and by two more for each other repl
 
 Metrics: `forge_runner_workers_running` (gauge), `forge_runner_waiting{blocked_by}` (how many requests
 are waiting: `global` when max_workers Jobs run, `k8s` when the count itself fails, `forge_api` when
-the ticket check gets no answer, `budget` while the budget check says no or gets no answer) and `forge_runner_admission_wait_seconds{outcome}` (histogram;
+the ticket check or the run check gets no answer, `budget` while the budget check says no or gets no answer) and `forge_runner_admission_wait_seconds{outcome}` (histogram;
 `admitted` or `aborted`).
 
 Its RBAC (ServiceAccount, Role, RoleBinding, all namespaced) is in `deploy/rbac.yaml`.
@@ -200,7 +205,8 @@ Concurrency step 3 (Create) from the design: one worker Job per run, safe to rep
   message starts no second worker and the caller commits. A 409 for a Job that is gone, being
   deleted or of another run is thrown as `ConflictError`, so the message is retried. Any other error
   is thrown. This holds while the Job exists: once Kubernetes removes a finished Job
-  (`K8S_JOB_TTL_AFTER_FINISHED_SECONDS`), a redelivery of the same run would create it again.
+  (`K8S_JOB_TTL_AFTER_FINISHED_SECONDS`), a redelivery of the same run would create it again. The
+  [run check](#run-check) before the create prevents that for a run forge has ended.
 
 The worker's credentials are Secrets provisioned at deploy time and referenced from the Job template
 (the agent's mounts `github-app` and reads `litellm-agent-key`). The controller never reads or writes
@@ -254,6 +260,36 @@ off unless `RUNNER_BUDGET_CHECK_ENABLED` is `true` (chart: `runner.budgetCheckEn
 Metrics: `forge_runner_waiting{blocked_by="budget"}` (how many requests are sleeping on the budget;
 the ticket re-check is not counted under it).
 
+## Run check
+
+forge can end a run (a stop, a timeout) while its request still waits here. The station flow
+therefore asks forge-api for the run three times: before the budget and capacity waits (and again
+after each budget wait), after the capacity wait, and after the Job is created.
+
+- `src/runner/run-check.ts`: `RunCheck.isOpen({ ticketId, runId, requestId }, signal)` resolves `true`
+  for a run that is `requested` or `running`. Any other status, a missing run and a missing ticket
+  resolve `false`, logged with the status. When forge-api gives no usable answer it sleeps
+  `RUNNER_RETRY_INTERVAL_MS` and asks again, so an outage drops no request. An abort rejects.
+- `src/integrations/forge-api/forge-api.client.ts`: `getRun(ticketId, runId, requestId, signal?)`
+  reads the run from the `runs` of `GET /v1/tickets/{id}`. It does not use the run's own route,
+  `GET /v1/tickets/{id}/runs/{run_id}`: forge-api wants a user session there and answers the
+  controller `401`, which would be retried forever. A ticket without valid `runs` is a
+  `ForgeApiError`, never a missing run. **Deploy a forge-api whose tickets carry `runs` first**: against
+  an older one every request waits here, logged as `forge-api ticket lists no runs`.
+- When a check finds the run ended, or the ticket check finds no ticket, the flow deletes the run's
+  running Jobs and commits. Before the create there is normally none; one is left when the controller
+  stopped between the create and the last check, or when that check's delete failed. The first check
+  comes before the waits because such a Job may hold the very slot the request would wait for. If the
+  delete fails, nothing is committed and the message is retried.
+
+The last check closes the gap a stop could slip through: a [stop](#command-consumer) handled just
+before the create finds no Job to delete. It relies on forge storing the ended run before it publishes
+the stop.
+
+Metrics: `forge_runner_waiting{blocked_by="forge_api"}`, shared with the ticket check. While forge-api
+is down at the last check, the Job runs but its request stays uncommitted, and later requests in
+that partition wait.
+
 ## Station consumer
 
 `src/runner/station.consumer.ts` is step 1 (Take) of the Runner Controller flows. It is off unless
@@ -273,7 +309,7 @@ plan. Both groups read every message, and each commits the other's without actin
 | `<KAFKA_BASE_GROUP_ID>.station-requested`      | LiteLLM runs: messages without a `run_code` | Counted and logged |
 | `<KAFKA_BASE_GROUP_ID>.station-requested-plan` | Runs on a plan: messages with a `run_code`  | Committed silently |
 
-Consumer lag alerts must cover both groups. Deploy this version before forge-api's
+Consumer lag alerts must cover both groups, and that of the [command consumer](#command-consumer). Deploy this version before forge-api's
 `AI_CREDENTIALS_KEY` is set: an older version would start runs on a plan without their code.
 
 - The message is parsed with `src/runner/station.message.ts`: a JSON object with `run_id` and
@@ -326,8 +362,54 @@ Consumer lag alerts must cover both groups. Deploy this version before forge-api
 - Shutdown stops the in-flight flow first, then disconnects.
 
 The flow wired at boot (`src/runner/station.flow.ts`) is described in [Concurrency](#concurrency).
-A missing or invalid ticket is committed with no Job. A found ticket waits for budget (when the
-budget check is on and the run is not on a plan), then for capacity, then its Job is created and the message committed. A failed create is not committed and is retried.
+A missing or invalid ticket is committed with no Job, and any running Job of its run is deleted. A
+found ticket whose run is open waits for budget (when the budget check is on and the run is not on a
+plan), then for capacity. The [run check](#run-check) runs before these waits, and again before and
+after its Job is created, and the message is committed. A failed create is not committed and is retried.
+
+## Command consumer
+
+`src/runner/command.consumer.ts` reads commands for running workers from `KAFKA_STATION_COMMANDS_TOPIC`
+(`forge.station.commands`), in its own group `<KAFKA_BASE_GROUP_ID>.station-commands`. A stop is
+therefore handled while the station consumers wait for a worker slot, or are turned off. It is on
+unless `RUNNER_COMMAND_CONSUMER_ENABLED` is `false` (chart: `runner.commandConsumerEnabled`, default
+`true`).
+
+**The topic must exist before the deploy**, unless the Kafka cluster creates topics by itself: the
+controller does not start without it. The group reads the topic from its
+beginning, and so does a partition with no committed offset on every later join: no stop is skipped,
+and one handled again finds no running Job.
+
+The one command is `stop`, which deletes the running worker Job of a run:
+
+```json
+{
+  "type": "stop",
+  "run_id": "3f1c2a9e-7b4d-4e0a-9c61-2d8f5b7a1e44",
+  "ticket_id": "9b2e6c1d-0a3f-4c8b-8e7d-5f4a2b1c9d07",
+  "ticket_key": "GM-42",
+  "station": "build",
+  "attempt": 1,
+  "reason": "stopped"
+}
+```
+
+`type` and `run_id` (a UUID) are required. The other fields are only logged: one that is missing or
+not valid is left out and never blocks a stop. Fields not listed here are ignored.
+
+| Message                                                                        | Result         | Offset        |
+| ------------------------------------------------------------------------------ | -------------- | ------------- |
+| Stop, and the run has a running Job                                            | `deleted`      | Committed     |
+| Stop, and the run has no Job, or only finished or terminating ones             | `not_found`    | Committed     |
+| Another `type`, whatever its other fields are                                  | `unknown_type` | Committed     |
+| No value, over 64 KiB, not JSON, no `type`, or a stop without a valid `run_id` | `malformed`    | Committed     |
+| Stop, but Kubernetes fails or does not answer the list or the delete           | not counted    | Not committed |
+
+The offset of a stop is committed after the Job is deleted. An uncommitted stop is delivered again,
+and later commands in that partition wait for it. Handling one twice is safe: the second time finds no
+running Job.
+
+Metrics: `forge_runner_commands_total{type,result}` (counter; `type` is `stop` or `unknown`).
 
 ## Environment variables
 
@@ -355,6 +437,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_SESSION_TIMEOUT`              | number | `30000`                            | Kafka consumer session timeout (ms).                                                      |
 | `KAFKA_IDLE_HEARTBEAT_INTERVAL`      | number | `10000`                            | Kafka consumer heartbeat interval (ms).                                                   |
 | `KAFKA_STATION_REQUESTED_TOPIC`      | string | `forge.station.requested`          | Topic the runner consumes; one message asks for one worker Job.                           |
+| `KAFKA_STATION_COMMANDS_TOPIC`       | string | `forge.station.commands`           | Topic of the commands for running workers; must exist.                                    |
 | `K8S_NAMESPACE`                      | string | `grey-mother`                      | Namespace the worker Jobs run in.                                                         |
 | `K8S_IN_CLUSTER`                     | bool   | `false`                            | `true` uses the pod's service account, `false` the local kubeconfig.                      |
 | `KUBECONFIG`                         | string | `./local/kind.kubeconfig`          | Local only: the kind cluster from `pnpm kind:up`. Unset in the cluster.                   |
@@ -362,10 +445,11 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `K8S_MANAGED_BY_LABEL`               | string | `runner-controller`                | Value of the `<prefix>/managed-by` label on worker Jobs.                                  |
 | `K8S_JOB_TTL_AFTER_FINISHED_SECONDS` | int    | `3600`                             | `ttlSecondsAfterFinished` on worker Jobs.                                                 |
 | `K8S_JOB_TEMPLATE_PATH`              | string | `./local/worker-job-template.yaml` | Worker Job template; `/etc/forge/job-template/job.yaml` (ConfigMap mount) in the cluster. |
-| `K8S_REQUEST_TIMEOUT_MS`             | int    | `10000`                            | Kubernetes API timeout (ms) for creating, reading and listing worker Jobs.                |
+| `K8S_REQUEST_TIMEOUT_MS`             | int    | `10000`                            | Kubernetes API timeout (ms) for creating, reading, listing and deleting worker Jobs.      |
 | `ENABLE_DEBUG_ROUTES`                | bool   | `true`                             | Mount `/v1/k8s/*`. `false` in production.                                                 |
 | `RUNNER_MAX_WORKERS`                 | int    | `10`                               | `runner.concurrency.max_workers`: Jobs are created only while fewer run.                  |
 | `RUNNER_STATION_CONSUMER_ENABLED`    | bool   | `false`                            | Consume `station.requested`; see [Station consumer](#station-consumer).                   |
+| `RUNNER_COMMAND_CONSUMER_ENABLED`    | bool   | `true`                             | Consume station commands; see [Command consumer](#command-consumer).                      |
 | `RUNNER_BUDGET_CHECK_ENABLED`        | bool   | `false`                            | Ask forge-api's budget after the ticket check; see [Budget check](#budget-check).         |
 | `RUNNER_RETRY_INTERVAL_MS`           | int    | `15000`                            | `runner.concurrency.retry_interval`: the sleep while full, out of budget or no answer.    |
 | `RUNNER_JOB_ACTIVE_DEADLINE_SECONDS` | int    | `3600`                             | `activeDeadlineSeconds` on worker Jobs (at least 1); a pod that never starts fails then.  |

@@ -4,6 +4,7 @@ import {
   isAgentType,
   isGithubOrg,
 } from '../integrations/k8s/k8s.template';
+import type { JsonParseResult } from './runner.types';
 import { WorkerJob } from '../helpers/constants';
 import { z } from 'zod';
 
@@ -16,7 +17,7 @@ import { z } from 'zod';
  */
 // Any 8-4-4-4-12 hex id, like forge-api's `format: uuid`. z.uuid() also checks the RFC version and
 // variant digits, so it would drop ids forge-api accepts.
-const uuid = z.guid();
+export const uuid = z.guid();
 
 // GitHub never issues "." or ".." as an owner or repo name; they would also escape a clone path.
 const repository = z
@@ -29,7 +30,7 @@ const repository = z
 
 // Ticket keys (GM-42) and station names (build) go into logs and, from GM-015, Job names and
 // labels: so a valid Kubernetes label value, at most 63 letters, digits, '.', '_' or '-'.
-const key = z
+export const key = z
   .string()
   .min(1)
   .max(63)
@@ -89,13 +90,14 @@ const MAX_DETAIL_ISSUES = 10;
 // empty: no value (e.g. a tombstone). too_large: over MAX_MESSAGE_BYTES. json: not JSON.
 // schema: JSON, but not a station request.
 export const MALFORMED_REASONS = ['empty', 'too_large', 'json', 'schema'] as const;
-type MalformedReason = (typeof MALFORMED_REASONS)[number];
+export type MalformedReason = (typeof MALFORMED_REASONS)[number];
 
 export type StationParseFailure = { success: false; reason: MalformedReason; detail: string };
 
 export type StationParseResult = { success: true; data: StationRequested } | StationParseFailure;
 
-export function parseStationRequested(value: Buffer | null): StationParseResult {
+// NOTE: shared with command.message.ts, so both topics have the same size and JSON limits.
+export function parseJson(value: Buffer | null): JsonParseResult {
   if (!value?.length) return { success: false, reason: 'empty', detail: 'message has no value' };
 
   if (value.length > MAX_MESSAGE_BYTES) {
@@ -106,29 +108,37 @@ export function parseStationRequested(value: Buffer | null): StationParseResult 
     };
   }
 
-  let json: unknown;
-
   try {
     // toString keeps a UTF-8 byte order mark, which JSON.parse rejects.
-    json = JSON.parse(value.toString('utf8').replace(/^\uFEFF/, ''));
+    const json: unknown = JSON.parse(value.toString('utf8').replace(/^\uFEFF/, ''));
+
+    return { success: true, json };
   } catch {
     // Not JSON.parse's message: it quotes the payload.
     return { success: false, reason: 'json', detail: 'value is not valid JSON' };
   }
+}
 
-  const result = stationRequestedSchema.safeParse(json);
+// Paths and expected types only: zod's messages do not echo the received values.
+export function schemaDetail({ issues }: z.ZodError): string {
+  const more: number = issues.length - MAX_DETAIL_ISSUES;
+  const listed: string = z.prettifyError(new z.ZodError(issues.slice(0, MAX_DETAIL_ISSUES)));
+  const detail: string = more > 0 ? `${listed}\n(${more} more issues)` : listed;
+
+  return detail;
+}
+
+export function parseStationRequested(value: Buffer | null): StationParseResult {
+  const parsed: JsonParseResult = parseJson(value);
+
+  if (!parsed.success) return parsed;
+
+  const result = stationRequestedSchema.safeParse(parsed.json);
 
   if (!result.success) {
-    // Paths and expected types only: zod's messages do not echo the received values.
-    const { issues } = result.error;
-    const more: number = issues.length - MAX_DETAIL_ISSUES;
-    const detail: string = z.prettifyError(new z.ZodError(issues.slice(0, MAX_DETAIL_ISSUES)));
+    const detail: string = schemaDetail(result.error);
 
-    return {
-      success: false,
-      reason: 'schema',
-      detail: more > 0 ? `${detail}\n(${more} more issues)` : detail,
-    };
+    return { success: false, reason: 'schema', detail };
   }
 
   return { success: true, data: result.data };

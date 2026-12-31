@@ -3,6 +3,7 @@ import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { ForgeApi, Headers } from '../../helpers/constants';
 import { StatusCodes } from 'http-status-codes';
 import { logger } from '../../helpers/logger';
+import { Run } from './forge-api.types';
 
 /**
  * The client of the forge API. From its OpenAPI spec (Grey-Mother/forge `src/docs/swagger.yaml`):
@@ -12,6 +13,8 @@ import { logger } from '../../helpers/logger';
  *   `Ticket '<id>' does not exist`; a malformed id is a 400 from the request validator.
  * - The route needs no auth, so no `Authorization` header is sent. It does need `X-User-Id`;
  *   the controller is no user, so it sends the wildcard `*`.
+ * - The ticket carries `runs`, every run of the ticket with its `id` and `status`; `getRun` reads a
+ *   run from there.
  * - `GET /v1/budget` (`getBudget`, GM-035) reads the month's budget. It takes `X-Request-Id` only,
  *   no `X-User-Id` and no auth; `allowed` says whether more runs may start.
  */
@@ -54,6 +57,9 @@ export interface ForgeApiConfig {
 
 // The `X-User-Id` the controller sends: it acts for no one user.
 const ANY_USER = '*';
+
+const NO_RUNS: string =
+  'forge-api ticket lists no runs; the run check needs a forge-api whose tickets carry `runs`';
 
 // The `format: uuid` check forge-api's request validator applies to the path id.
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -108,6 +114,43 @@ export class ForgeApiClient {
     logger[level]({ ...log, status, description }, 'forge-api ticket lookup failed');
 
     throw new ForgeApiError('forge-api ticket lookup failed', { status, description });
+  }
+
+  // NOTE: reads the ticket, since the run's own route needs a user session and answers us 401.
+  async getRun(
+    ticketId: string,
+    runId: string,
+    requestId: string,
+    signal?: AbortSignal,
+  ): Promise<Run | undefined> {
+    const ticket: Ticket | undefined = await this.getTicket(ticketId, requestId, signal);
+
+    if (!ticket) return undefined;
+
+    const { runs }: Ticket = ticket;
+    const id: string = runId.toLowerCase();
+    const matches: (value: unknown) => boolean = hasId(id);
+
+    // NOTE: named apart, since an older forge-api lists no `runs` and every request then waits.
+    if (!Array.isArray(runs)) {
+      logger.error({ ticketId, runId, requestId }, NO_RUNS);
+
+      throw new ForgeApiError(NO_RUNS);
+    }
+
+    const found: unknown = runs.find(matches);
+
+    // NOTE: only this run is validated, so a bad entry of another run cannot hold the request.
+    if (found === undefined) return undefined;
+
+    // NOTE: thrown, so a bad answer is asked again and never read as a missing run.
+    if (!isRun(found)) {
+      logger.error({ ticketId, runId, requestId }, 'forge-api ticket has no valid runs');
+
+      throw new ForgeApiError('forge-api ticket has no valid runs');
+    }
+
+    return found;
   }
 
   async getBudget(requestId: string, signal?: AbortSignal): Promise<Budget> {
@@ -235,6 +278,27 @@ function isBudget(body: unknown): body is Budget {
   const budget: boolean = isObject(body) && 'allowed' in body && isBoolean(body.allowed);
 
   return budget;
+}
+
+function isRun(value: unknown): value is Run {
+  const run: boolean =
+    isObject(value) &&
+    'id' in value &&
+    'status' in value &&
+    isString(value.id) &&
+    isString(value.status);
+
+  return run;
+}
+
+// NOTE: an entry without a string id matches no run.
+function hasId(id: string): (value: unknown) => boolean {
+  return (value: unknown): boolean => {
+    const matched: boolean =
+      isObject(value) && 'id' in value && isString(value.id) && value.id.toLowerCase() === id;
+
+    return matched;
+  };
 }
 
 function isString(value: unknown): value is string {

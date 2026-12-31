@@ -87,6 +87,7 @@ const env = cleanEnv(process.env, {
   KAFKA_SESSION_TIMEOUT: num(),
   KAFKA_IDLE_HEARTBEAT_INTERVAL: num(),
   KAFKA_STATION_REQUESTED_TOPIC: nonEmptyStr(),
+  KAFKA_STATION_COMMANDS_TOPIC: nonEmptyStr(),
   K8S_NAMESPACE: str(),
   K8S_IN_CLUSTER: bool(),
   K8S_MANAGED_BY_LABEL: labelValue(),
@@ -100,6 +101,7 @@ const env = cleanEnv(process.env, {
   RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: positiveInt(),
   // NOTE: off by default; turning the consumer on is a rollout decision.
   RUNNER_STATION_CONSUMER_ENABLED: bool(),
+  RUNNER_COMMAND_CONSUMER_ENABLED: bool(),
   // NOTE: off until forge-api serves GET /v1/budget (GM-035); then the flow waits while it says no.
   RUNNER_BUDGET_CHECK_ENABLED: bool(),
   FORGE_API_URL: url(),

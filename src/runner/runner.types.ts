@@ -1,9 +1,12 @@
+import type { StationParseFailure, StationRequested } from './station.message';
+import type { JobsRepository } from '../integrations/k8s/k8s.jobs';
+import type { TicketCheck, TicketRequest } from './ticket-check';
 import type { Client } from '../helpers/graceful-shutdown';
-import type { StationRequested } from './station.message';
+import type { MalformedReason } from './station.message';
 import type { BudgetCheck } from './budget-check';
-import type { TicketCheck } from './ticket-check';
 import type { JobCreator } from './job-creator';
 import type { CapacityGate } from './capacity';
+import type { RunCheck } from './run-check';
 import type { Sleep } from './sleep';
 
 // NOTE: the same run always maps to the same Job name.
@@ -28,12 +31,23 @@ export interface JobCreatorConfig {
   defaultModel: () => string;
 }
 
+export interface CommandConsumerOptions {
+  topic: string;
+  jobs: Pick<JobsRepository, 'deleteRunning'>;
+}
+
+export interface RunRequest extends TicketRequest {
+  runId: string;
+}
+
 export interface StationFlowDeps {
   ticketCheck: Pick<TicketCheck, 'waitForTicket'>;
   // NOTE: absent while RUNNER_BUDGET_CHECK_ENABLED is false, so the flow skips the budget check.
   budgetCheck?: Pick<BudgetCheck, 'isAllowed'>;
   capacity: Pick<CapacityGate, 'waitForCapacity'>;
+  runCheck: Pick<RunCheck, 'isOpen'>;
   jobCreator: Pick<JobCreator, 'createForStation'>;
+  jobs: Pick<JobsRepository, 'deleteRunning'>;
   // NOTE: the wait before the ticket and the budget are checked again after the budget said no.
   retryIntervalMs: number;
   sleepFn?: Sleep;
@@ -47,6 +61,41 @@ export interface StationConsumerRole {
 }
 
 export type StationConsumer = { run(): Promise<void> } & Client;
+
+export type JsonParseResult = { success: true; json: unknown } | StationParseFailure;
+
+// NOTE: a `stop` on the commands topic; every field but run_id is only logged.
+export interface StopCommand {
+  run_id: string;
+  ticket_id?: string;
+  ticket_key?: string;
+  station?: string;
+  attempt?: number;
+  reason?: string;
+}
+
+// NOTE: a metric label, so a type forge added later is only ever `unknown`.
+export type CommandType = 'stop' | 'unknown';
+
+export type CommandResult = 'deleted' | 'not_found' | 'malformed' | 'unknown_type';
+
+export type CommandLabels = { type: CommandType; result: CommandResult };
+
+export interface MessageLog {
+  topic: string;
+  partition: number;
+  offset: string;
+}
+
+export interface MalformedCommand {
+  kind: 'malformed';
+  type: CommandType;
+  reason: MalformedReason;
+  detail: string;
+}
+
+export type CommandParseResult =
+  { kind: 'stop'; data: StopCommand } | { kind: 'unknown_type'; type: string } | MalformedCommand;
 
 export interface StationJobLog {
   job: string;

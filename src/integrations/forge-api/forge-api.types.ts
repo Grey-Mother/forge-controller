@@ -12,5 +12,11 @@ export interface Budget {
   allowed: boolean;
 }
 
+// NOTE: an entry of the ticket's `runs`: the controller reads only these two fields.
+export interface Run {
+  id: string;
+  status: string;
+}
+
 // NOTE: the log level of an answer forge-api gave but the controller cannot use.
 export type FailureLevel = 'warn' | 'error';
